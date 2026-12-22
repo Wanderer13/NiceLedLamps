@@ -39,6 +39,7 @@ class ConnectedLamp {
   int white = 0;
   int speed = 60;
   bool colorNeeded = true;
+  bool reachable = true;
   DateTime _lastWrite = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool get supportsWhite {

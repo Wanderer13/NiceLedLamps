@@ -4,20 +4,29 @@ import 'ble/lamp_registry.dart';
 import 'ui/home_shell.dart';
 
 class LedApp extends StatefulWidget {
-  const LedApp({super.key, this.autoScan = true});
+  const LedApp({super.key, this.autoScan = true, this.registry});
 
   final bool autoScan;
+  final LampRegistry? registry;
 
   @override
   State<LedApp> createState() => _LedAppState();
 }
 
 class _LedAppState extends State<LedApp> {
-  final LampRegistry _registry = LampRegistry();
+  late final LampRegistry _registry;
+  late final bool _ownsRegistry;
+
+  @override
+  void initState() {
+    super.initState();
+    _ownsRegistry = widget.registry == null;
+    _registry = widget.registry ?? LampRegistry();
+  }
 
   @override
   void dispose() {
-    _registry.dispose();
+    if (_ownsRegistry) _registry.dispose();
     super.dispose();
   }
 

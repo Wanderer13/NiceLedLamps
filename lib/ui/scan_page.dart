@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../ble/lamp_registry.dart';
@@ -44,6 +46,9 @@ class _ScanPageState extends State<ScanPage> {
     if (registry.connecting) return;
     if (registry.isConnected(lamp.id)) {
       registry.selectLamp(lamp.id);
+      if (registry.isWaiting(lamp.id)) {
+        unawaited(registry.retryHeld());
+      }
       return;
     }
     await registry.connectVisible(lamp);
@@ -82,6 +87,16 @@ class _ScanPageState extends State<ScanPage> {
               registry.lastError!,
               style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
+            if (registry.lastError == 'Bluetooth permission is required') ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: FilledButton(
+                  onPressed: registry.scanning ? null : registry.refresh,
+                  child: const Text('Allow Bluetooth'),
+                ),
+              ),
+            ],
           ],
           const SizedBox(height: 12),
           if (registry.garlands.isEmpty)
@@ -145,12 +160,15 @@ class _ScanPageState extends State<ScanPage> {
 
   String _statusLine(LampRegistry registry) {
     if (registry.connecting) return registry.status;
+    if (registry.waitingCount > 0) return registry.status;
     if (registry.connected.isNotEmpty) {
       final active = registry.activeLamp;
       if (active == null) return 'Tap a connected garland to control it.';
       final connected = registry.connected.length;
-      if (connected == 1) return 'Controlling ${active.name}';
-      return 'Controlling ${active.name} · $connected connected';
+      if (connected == 1) {
+        return 'Controlling ${active.name}. The phone notification keeps it connected.';
+      }
+      return 'Controlling ${active.name} · $connected connected. The phone notification keeps them connected.';
     }
     if (registry.scanning) return 'Searching nearby…';
     if (registry.garlands.isEmpty) return 'Turn the garland on and keep it nearby.';
@@ -172,6 +190,7 @@ class _GarlandTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final connected = registry.isConnected(lamp.id);
+    final waiting = registry.isWaiting(lamp.id);
     final selected = registry.isTargetSelected(lamp.id);
     final scheme = Theme.of(context).colorScheme;
     return Card(
@@ -184,7 +203,7 @@ class _GarlandTile extends StatelessWidget {
           color: selected ? scheme.onPrimaryContainer : null,
         ),
         title: Text(lamp.name),
-        subtitle: Text(_subtitle(connected, selected)),
+        subtitle: Text(_subtitle(connected, waiting, selected)),
         trailing: connected
             ? Row(
                 mainAxisSize: MainAxisSize.min,
@@ -201,7 +220,10 @@ class _GarlandTile extends StatelessWidget {
     );
   }
 
-  String _subtitle(bool connected, bool selected) {
+  String _subtitle(bool connected, bool waiting, bool selected) {
+    if (waiting) {
+      return registry.bluetoothOff ? 'Waiting, Bluetooth is off' : 'Waiting to reconnect';
+    }
     if (!connected) {
       return lamp.link == LampLink.wifi ? 'Wi-Fi · tap to connect' : 'Tap to connect';
     }

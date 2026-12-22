@@ -14,6 +14,31 @@ enum SoftwarePattern {
   chase,
 }
 
+class RhythmCategory {
+  const RhythmCategory(this.name, this.patterns);
+
+  final String name;
+  final List<SoftwarePattern> patterns;
+}
+
+const List<RhythmCategory> phoneRhythmCategories = [
+  RhythmCategory('Flow', [
+    SoftwarePattern.rainbow,
+    SoftwarePattern.fade,
+    SoftwarePattern.wave,
+    SoftwarePattern.chase,
+  ]),
+  RhythmCategory('Pulse', [
+    SoftwarePattern.breath,
+    SoftwarePattern.heartbeat,
+    SoftwarePattern.candle,
+  ]),
+  RhythmCategory('Flash', [
+    SoftwarePattern.strobe,
+    SoftwarePattern.sparkle,
+  ]),
+];
+
 extension SoftwarePatternLabel on SoftwarePattern {
   String get label {
     switch (this) {

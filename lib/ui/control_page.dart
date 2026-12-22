@@ -53,9 +53,11 @@ class ControlPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final modes = _modesForTargets(registry.targets);
+    final lampCategories = _lampCategoriesForTargets(registry.targets);
     final showWhite = registry.targets.any((lamp) => lamp.supportsWhite);
-    final steady = registry.activePattern == null && registry.colorNeeded;
+    final steady = registry.activePattern == null &&
+        registry.colorNeeded &&
+        registry.activeModeId == null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -85,9 +87,8 @@ class ControlPanel extends StatelessWidget {
         const SizedBox(height: 8),
         Text('Rhythm', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+        _RhythmGroup(
+          title: 'Solid',
           children: [
             FilterChip(
               label: const Text('Steady'),
@@ -96,22 +97,46 @@ class ControlPanel extends StatelessWidget {
                   ? null
                   : (_) => registry.applySolidColor(),
             ),
-            for (final pattern in SoftwarePattern.values)
-              FilterChip(
-                label: Text(pattern.label),
-                selected: registry.activePattern == pattern,
-                onSelected: registry.targets.isEmpty
-                    ? null
-                    : (selected) {
-                        if (selected) {
-                          registry.startPattern(pattern);
-                        } else {
-                          registry.stopPattern();
-                        }
-                      },
-              ),
           ],
         ),
+        for (final category in phoneRhythmCategories)
+          _RhythmGroup(
+            title: category.name,
+            children: [
+              for (final pattern in category.patterns)
+                FilterChip(
+                  label: Text(pattern.label),
+                  selected: registry.activePattern == pattern,
+                  onSelected: registry.targets.isEmpty
+                      ? null
+                      : (selected) {
+                          if (selected) {
+                            registry.startPattern(pattern);
+                          } else {
+                            registry.stopPattern();
+                          }
+                        },
+                ),
+            ],
+          ),
+        if (lampCategories.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text('Lamp rhythms', style: Theme.of(context).textTheme.titleMedium),
+          for (final category in lampCategories)
+            _RhythmGroup(
+              title: category.name,
+              children: [
+                for (final mode in category.modes)
+                  FilterChip(
+                    label: Text(mode.name),
+                    selected: registry.activeModeId == mode.id,
+                    onSelected: registry.targets.isEmpty
+                        ? null
+                        : (_) => registry.applyMode(mode.id),
+                  ),
+              ],
+            ),
+        ],
         if (registry.connected.isNotEmpty) ...[
           const SizedBox(height: 20),
           Text('Color', style: Theme.of(context).textTheme.titleMedium),
@@ -172,28 +197,6 @@ class ControlPanel extends StatelessWidget {
                   ? null
                   : (value) => registry.applySpeed(value.round()),
             ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text('Lamp rhythms', style: Theme.of(context).textTheme.titleMedium),
-            ),
-            const SizedBox(height: 8),
-            if (modes.isEmpty)
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: Text('This garland uses the rhythms above.'),
-              )
-            else
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final mode in modes)
-                    ActionChip(
-                      label: Text(mode.name),
-                      onPressed: registry.targets.isEmpty ? null : () => registry.applyMode(mode.id),
-                    ),
-                ],
-              ),
             if (showWhite) ...[
               const SizedBox(height: 8),
               Text('White ${registry.white}'),
@@ -216,11 +219,37 @@ class ControlPanel extends StatelessWidget {
     );
   }
 
-  List<LightMode> _modesForTargets(List<ConnectedLamp> lamps) {
+  List<ModeCategory> _lampCategoriesForTargets(List<ConnectedLamp> lamps) {
     if (lamps.isEmpty) return const [];
     final families = lamps.map((lamp) => lamp.family).toSet();
     if (families.length != 1) return const [];
-    return modesFor(families.first);
+    return groupedModesFor(families.first);
+  }
+}
+
+class _RhythmGroup extends StatelessWidget {
+  const _RhythmGroup({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.labelLarge),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: children,
+          ),
+        ],
+      ),
+    );
   }
 }
 

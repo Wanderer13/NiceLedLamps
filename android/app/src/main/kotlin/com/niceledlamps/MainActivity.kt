@@ -1,15 +1,20 @@
 package com.niceledlamps
 
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import android.util.Log
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.net.DatagramPacket
@@ -25,13 +30,41 @@ import java.util.concurrent.TimeUnit
 class MainActivity : FlutterActivity() {
     private var multicastLock: WifiManager.MulticastLock? = null
     private var wifiBindCount = 0
+    private var localNetworkResult: MethodChannel.Result? = null
+
+    override fun provideFlutterEngine(context: Context): FlutterEngine {
+        val cached = FlutterEngineCache.getInstance().get(ENGINE_ID)
+        if (cached != null) return cached
+        val engine = FlutterEngine(applicationContext)
+        FlutterEngineCache.getInstance().put(ENGINE_ID, engine)
+        return engine
+    }
+
+    override fun shouldDestroyEngineWithHost(): Boolean = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        requestLocalNetworkAccess()
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "niceledlamps/keep_alive")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> {
+                        val count = call.argument<Int>("count") ?: 1
+                        LampKeepAliveService.start(applicationContext, count)
+                        requestBatteryExemptionOnce()
+                        result.success(null)
+                    }
+                    "stop" -> {
+                        LampKeepAliveService.stop(applicationContext)
+                        result.success(null)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "niceledlamps/wifi")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "sdkInt" -> result.success(Build.VERSION.SDK_INT)
+                    "requestLocalNetwork" -> requestLocalNetworkAccess(result)
                     "acquireMulticast" -> {
                         acquireMulticastLock()
                         result.success(null)
@@ -72,14 +105,33 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun requestLocalNetworkAccess() {
-        if (Build.VERSION.SDK_INT < 36) return
+    private fun requestLocalNetworkAccess(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < 36) {
+            result.success(true)
+            return
+        }
         if (checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
+            result.success(true)
             return
         }
+        localNetworkResult?.success(false)
+        localNetworkResult = result
         requestPermissions(arrayOf("android.permission.ACCESS_LOCAL_NETWORK"), 42)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != 42) return
+        val granted = grantResults.isNotEmpty() &&
+            grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED
+        localNetworkResult?.success(granted)
+        localNetworkResult = null
     }
 
     private fun readWifiInfo(): Map<String, Any> {
@@ -472,5 +524,25 @@ class MainActivity : FlutterActivity() {
     override fun onDestroy() {
         releaseMulticastLock()
         super.onDestroy()
+    }
+
+    private fun requestBatteryExemptionOnce() {
+        if (Build.VERSION.SDK_INT < 23) return
+        val prefs = getSharedPreferences("niceledlamps", MODE_PRIVATE)
+        if (prefs.getBoolean("asked_battery", false)) return
+        val power = getSystemService(POWER_SERVICE) as PowerManager
+        if (power.isIgnoringBatteryOptimizations(packageName)) {
+            prefs.edit().putBoolean("asked_battery", true).apply()
+            return
+        }
+        prefs.edit().putBoolean("asked_battery", true).apply()
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+            data = Uri.parse("package:$packageName")
+        }
+        startActivity(intent)
+    }
+
+    companion object {
+        const val ENGINE_ID = "niceledlamps"
     }
 }

@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:led_control/ble/lamp_store.dart';
 import 'package:led_control/patterns/builtin_modes.dart';
 import 'package:led_control/patterns/software_patterns.dart';
 import 'package:led_control/protocol/elk_protocol.dart';
@@ -189,6 +190,49 @@ void main() {
     expect(SoftwarePattern.rainbow.needsColor, isFalse);
     expect(SoftwarePattern.candle.needsColor, isFalse);
     expect(SoftwarePattern.values, hasLength(9));
+  });
+
+  test('phone and lamp rhythms are grouped into categories', () {
+    final phone = phoneRhythmCategories.expand((group) => group.patterns).toSet();
+    expect(phone, SoftwarePattern.values.toSet());
+    expect(phoneRhythmCategories.map((group) => group.name), ['Flow', 'Pulse', 'Flash']);
+
+    for (final family in ProtocolFamily.values) {
+      final modes = modesFor(family);
+      final grouped = groupedModesFor(family);
+      expect(
+        grouped.expand((group) => group.modes).map((mode) => mode.id).toSet(),
+        modes.map((mode) => mode.id).toSet(),
+      );
+      expect(grouped.every((group) => group.modes.isNotEmpty), isTrue);
+    }
+    expect(
+      groupedModesFor(ProtocolFamily.lednet).map((group) => group.name),
+      ['Activity', 'Nature', 'Sky', 'Holiday', 'Mood'],
+    );
+  });
+
+  test('saved garland state survives a round trip', () {
+    const saved = SavedLamp(
+      id: '08:65:F0:BF:5E:41',
+      name: 'IOTBTE41',
+      link: LampLink.bluetooth,
+      family: ProtocolFamily.lednet,
+      color: RgbColor(255, 0, 0),
+      brightness: 80,
+      white: 0,
+      speed: 40,
+      powerOn: true,
+      modeId: 15,
+      pattern: SoftwarePattern.rainbow,
+    );
+    final restored = SavedLamp.fromJson(saved.toJson());
+    expect(restored, isNotNull);
+    expect(restored!.id, saved.id);
+    expect(restored.family, ProtocolFamily.lednet);
+    expect(restored.color.hex, '#FF0000');
+    expect(restored.modeId, 15);
+    expect(restored.pattern, SoftwarePattern.rainbow);
   });
 }
 

@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
-import 'package:permission_handler/permission_handler.dart';
+
+import '../permissions/app_permissions.dart';
 
 class RouterNetworkInfo {
   const RouterNetworkInfo({
@@ -180,8 +181,8 @@ class RouterDeviceScanner {
 
   Future<void> _ensureWifiPermission() async {
     if (!Platform.isAndroid) return;
-    await Permission.nearbyWifiDevices.request();
-    await Permission.locationWhenInUse.request();
+    await AppPermissions.ensureStartup();
+    await AppPermissions.wifi();
   }
 
   Future<RouterNetworkInfo> _readNetworkInfo() async {

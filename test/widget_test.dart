@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:led_control/app.dart';
 import 'package:led_control/ble/lamp_connection.dart';
 import 'package:led_control/ble/lamp_registry.dart';
+import 'package:led_control/ble/lamp_store.dart';
 import 'package:led_control/patterns/software_patterns.dart';
 import 'package:led_control/protocol/lamp_models.dart';
 import 'package:led_control/ui/control_page.dart';
@@ -25,6 +26,31 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Nearby Bluetooth'), findsOneWidget);
     expect(find.text('Wi-Fi network'), findsOneWidget);
+  });
+
+  test('saved garlands stay held while the link is down', () async {
+    final store = MemoryLampStore();
+    await store.save([
+      const SavedLamp(
+        id: '08:65:F0:BF:5E:41',
+        name: 'IOTBTE41',
+        link: LampLink.bluetooth,
+        family: ProtocolFamily.lednet,
+        color: RgbColor(255, 0, 0),
+        brightness: 80,
+        white: 0,
+        speed: 40,
+        powerOn: true,
+        pattern: SoftwarePattern.rainbow,
+      ),
+    ]);
+    final registry = LampRegistry(store: store);
+    addTearDown(registry.dispose);
+    await registry.holdRememberedForTest();
+    expect(registry.isWaiting('08:65:F0:BF:5E:41'), isTrue);
+    expect(registry.connected, hasLength(1));
+    expect(registry.color.hex, '#FF0000');
+    expect(registry.activePattern, SoftwarePattern.rainbow);
   });
 
   test('garland order stays stable when signal strength changes', () {
@@ -101,7 +127,13 @@ void main() {
 
     expect(find.text('Rhythms'), findsWidgets);
     expect(find.text('Rhythm'), findsOneWidget);
+    expect(find.text('Solid'), findsOneWidget);
+    expect(find.text('Flow'), findsOneWidget);
+    expect(find.text('Pulse'), findsOneWidget);
+    expect(find.text('Flash'), findsOneWidget);
     expect(find.text('Steady'), findsOneWidget);
+    expect(find.text('Lamp rhythms'), findsOneWidget);
+    expect(find.text('Smooth'), findsOneWidget);
     expect(find.text('Color'), findsOneWidget);
     expect(find.text('Red'), findsOneWidget);
 

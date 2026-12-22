@@ -24,10 +24,22 @@ extension ProtocolFamilyLabel on ProtocolFamily {
 }
 
 class LightMode {
-  const LightMode({required this.id, required this.name});
+  const LightMode({
+    required this.id,
+    required this.name,
+    required this.category,
+  });
 
   final int id;
   final String name;
+  final String category;
+}
+
+class ModeCategory {
+  const ModeCategory(this.name, this.modes);
+
+  final String name;
+  final List<LightMode> modes;
 }
 
 class RgbColor {

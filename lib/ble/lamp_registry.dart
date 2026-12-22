@@ -3,14 +3,16 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
-import 'package:permission_handler/permission_handler.dart';
 
 import '../patterns/software_patterns.dart';
+import '../permissions/app_permissions.dart';
 import '../protocol/lamp_models.dart';
 import '../protocol/magic_home_protocol.dart';
 import '../wifi/discovery.dart';
 import '../wifi/magic_home_client.dart';
+import 'keep_alive.dart';
 import 'lamp_connection.dart';
+import 'lamp_store.dart';
 import 'scanner.dart';
 
 class VisibleLamp {
@@ -36,11 +38,17 @@ class VisibleLamp {
 }
 
 class LampRegistry extends ChangeNotifier {
+  LampRegistry({LampStore? store}) : _store = store ?? PrefsLampStore();
+
   static const int maxBleConnections = 6;
 
+  final LampStore _store;
   final BleScanner _scanner = BleScanner();
   final BleLampConnector _bleConnector = BleLampConnector();
   final WifiLampDiscovery _wifiDiscovery = WifiLampDiscovery();
+  final Map<String, SavedLamp> _remembered = {};
+  final Map<String, SoftwarePattern> _heldPatterns = {};
+  final Set<String> _waiting = <String>{};
 
   final Map<String, VisibleLamp> _visible = {};
   final Map<String, ConnectedLamp> _connected = {};
@@ -52,6 +60,7 @@ class LampRegistry extends ChangeNotifier {
   bool scanning = false;
   bool connecting = false;
   bool showAllBle = false;
+  bool bluetoothOff = false;
   String status = 'Ready to search';
   String? lastError;
   String? activeId;
@@ -59,9 +68,12 @@ class LampRegistry extends ChangeNotifier {
 
   Timer? _colorTimer;
   Timer? _scanUiTimer;
+  Timer? _retryTimer;
   final Map<String, _LampSession> _sessions = {};
   Future<void> _writeChain = Future<void>.value();
   StreamSubscription<BluetoothAdapterState>? _adapterSub;
+  bool _autoSearchStarted = false;
+  bool _retrying = false;
 
   List<VisibleLamp> get visible => garlands;
 
@@ -99,6 +111,10 @@ class LampRegistry extends ChangeNotifier {
 
   bool isConnected(String id) => _connected.containsKey(id);
 
+  bool isWaiting(String id) => _waiting.contains(id);
+
+  int get waitingCount => _waiting.length;
+
   ConnectedLamp? get activeLamp {
     final id = activeId;
     if (id == null) return null;
@@ -121,16 +137,33 @@ class LampRegistry extends ChangeNotifier {
   int get speed => activeLamp?.speed ?? 60;
   bool get powerOn => activeLamp?.powerOn ?? true;
   bool get colorNeeded => activeLamp?.colorNeeded ?? false;
-  SoftwarePattern? get activePattern =>
-      activeId == null ? null : _sessions[activeId]?.pattern;
+  SoftwarePattern? get activePattern {
+    final id = activeId;
+    if (id == null) return null;
+    return _sessions[id]?.pattern ?? _heldPatterns[id];
+  }
+  int? get activeModeId => activeLamp?.activeModeId;
 
   Future<void> startAutoSearch() async {
     _adapterSub ??= FlutterBluePlus.adapterState.listen((state) {
       if (state == BluetoothAdapterState.off) {
-        status = 'Turn on Bluetooth';
-        notifyListeners();
+        _onBluetoothOff();
+      } else if (state == BluetoothAdapterState.on) {
+        bluetoothOff = false;
+        unawaited(retryHeld());
       }
     });
+    if (_autoSearchStarted) {
+      if (_waiting.isNotEmpty || _connected.isEmpty) {
+        await retryHeld();
+      }
+      return;
+    }
+    _autoSearchStarted = true;
+    await _loadRemembered();
+    _holdRememberedPlaceholders();
+    _syncKeepAlive();
+    _ensureRetry();
     await refresh();
   }
 
@@ -154,6 +187,7 @@ class LampRegistry extends ChangeNotifier {
       }
     }
     notifyListeners();
+    await _reconnectRemembered();
   }
 
   Future<void> _scanBle() async {
@@ -196,6 +230,12 @@ class LampRegistry extends ChangeNotifier {
             bleDevice: hit.device,
           );
           if (changed) _scheduleScanNotify();
+          if (_waiting.contains(hit.id)) {
+            unawaited(retryHeld());
+          }
+          if (_allRememberedBleVisible()) {
+            unawaited(_scanner.stop());
+          }
         },
         onError: (error) {
           lastError = 'Scan error: $error';
@@ -213,6 +253,8 @@ class LampRegistry extends ChangeNotifier {
 
   Future<void> _scanWifi() async {
     try {
+      await AppPermissions.ensureStartup();
+      await AppPermissions.wifi();
       final devices = await _wifiDiscovery.scan();
       for (final device in devices) {
         _rememberWifi(device);
@@ -239,13 +281,16 @@ class LampRegistry extends ChangeNotifier {
     try {
       await _scanner.stop();
       for (final lamp in lamps) {
-        if (_connected.containsKey(lamp.id)) {
+        final waiting = _waiting.contains(lamp.id);
+        if (_connected.containsKey(lamp.id) && !waiting) {
           selectLamp(lamp.id);
           continue;
         }
         if (lamp.link == LampLink.bluetooth) {
-          final bleCount = _connected.values.where((item) => item.link == LampLink.bluetooth).length;
-          if (bleCount >= maxBleConnections) {
+          final bleCount = _connected.entries
+              .where((entry) => entry.value.link == LampLink.bluetooth && !_waiting.contains(entry.key))
+              .length;
+          if (!waiting && bleCount >= maxBleConnections) {
             lastError = 'You can connect at most $maxBleConnections Bluetooth lamps';
             break;
           }
@@ -257,9 +302,15 @@ class LampRegistry extends ChangeNotifier {
             final device = lamp.bleDevice;
             if (device == null) throw StateError('Bluetooth device is missing');
             final connected = await _bleConnector.connect(device: device, name: lamp.name);
+            final saved = _remembered[lamp.id];
+            if (saved != null) _copySavedOnto(connected, saved);
+            connected.reachable = true;
+            _waiting.remove(connected.id);
             _connected[connected.id] = connected;
             _watchConnection(connected);
             selectLamp(connected.id);
+            await _rememberConnected(connected);
+            if (saved != null) await _applySavedState(saved);
             _rememberOrder(lamp.id);
             _visible[lamp.id] = VisibleLamp(
               id: lamp.id,
@@ -274,13 +325,18 @@ class LampRegistry extends ChangeNotifier {
             await _connectWifi(lamp.ip ?? lamp.id, name: lamp.name);
           }
         } catch (error) {
-          lastError = '${lamp.name}: $error';
+          if (_remembered.containsKey(lamp.id)) {
+            _markWaiting(lamp.id, lamp.name);
+          } else {
+            lastError = '${lamp.name}: $error';
+          }
         }
       }
-      status = _connected.isEmpty ? 'Could not connect' : 'Connected: ${_connected.length}';
+      status = _statusAfterLinkChange();
     } finally {
       connecting = false;
       notifyListeners();
+      _syncKeepAlive();
       if (resumeScan && _connected.isEmpty) {
         unawaited(refresh());
       } else if (_connected.isNotEmpty) {
@@ -324,6 +380,7 @@ class LampRegistry extends ChangeNotifier {
       status = 'Could not connect';
     } finally {
       connecting = false;
+      _syncKeepAlive();
       notifyListeners();
     }
   }
@@ -342,8 +399,14 @@ class LampRegistry extends ChangeNotifier {
       link: LampLink.wifi,
       family: ProtocolFamily.magicHome,
     )..wifiClient = client;
+    final saved = _remembered[ip];
+    if (saved != null) _copySavedOnto(lamp, saved);
+    lamp.reachable = true;
+    _waiting.remove(ip);
     _connected[ip] = lamp;
     selectLamp(ip);
+    await _rememberConnected(lamp);
+    if (saved != null) await _applySavedState(saved);
     _rememberOrder(ip);
     _visible[ip] = VisibleLamp(
       id: ip,
@@ -369,8 +432,14 @@ class LampRegistry extends ChangeNotifier {
     }
     await lamp?.disconnect();
     _intentionalDisconnect.remove(id);
+    _remembered.remove(id);
+    _waiting.remove(id);
+    _heldPatterns.remove(id);
+    await _persistRemembered();
     if (_connected.isEmpty) stopPattern();
-    status = _connected.isEmpty ? 'No garlands connected' : 'Connected: ${_connected.length}';
+    status = _statusAfterLinkChange();
+    _syncKeepAlive();
+    _ensureRetry();
     notifyListeners();
   }
 
@@ -398,9 +467,16 @@ class LampRegistry extends ChangeNotifier {
       if (_intentionalDisconnect.contains(id) || connecting) return;
     }
     if (!_connected.containsKey(id)) return;
+    if (bluetoothOff) {
+      _markWaiting(id, _connected[id]?.name ?? id);
+      return;
+    }
     final visible = _visible[id];
-    final device = visible?.bleDevice ?? _connected[id]?.bleDevice;
-    if (device == null) return;
+    final device = visible?.bleDevice ?? _connected[id]?.bleDevice ?? (_bleSupported ? BluetoothDevice.fromId(id) : null);
+    if (device == null) {
+      _markWaiting(id, _connected[id]?.name ?? id);
+      return;
+    }
 
     status = 'Keeping connection to ${visible?.name ?? _connected[id]?.name ?? 'garland'}';
     notifyListeners();
@@ -414,30 +490,28 @@ class LampRegistry extends ChangeNotifier {
         await restored.disconnect();
         return;
       }
-      restored.color = _connected[id]?.color ?? restored.color;
-      restored.brightness = _connected[id]?.brightness ?? restored.brightness;
-      restored.powerOn = _connected[id]?.powerOn ?? restored.powerOn;
-      restored.white = _connected[id]?.white ?? restored.white;
-      restored.speed = _connected[id]?.speed ?? restored.speed;
+      final previous = _connected[id];
+      restored.color = previous?.color ?? restored.color;
+      restored.brightness = previous?.brightness ?? restored.brightness;
+      restored.powerOn = previous?.powerOn ?? restored.powerOn;
+      restored.white = previous?.white ?? restored.white;
+      restored.speed = previous?.speed ?? restored.speed;
+      restored.activeModeId = previous?.activeModeId;
+      restored.colorNeeded = previous?.colorNeeded ?? restored.colorNeeded;
+      restored.reachable = true;
+      _waiting.remove(id);
       _connected[id] = restored;
       if (activeId == null) selectLamp(id);
       _watchConnection(restored);
-      status = 'Connected: ${_connected.length}';
+      final saved = _remembered[id];
+      if (saved != null) await _applySavedState(saved);
+      status = _statusAfterLinkChange();
       lastError = null;
     } catch (error) {
-      _stopSession(id);
-      _connected.remove(id);
-      selectedIds.remove(id);
-      if (activeId == id) {
-        activeId = _connected.keys.isEmpty ? null : _connected.keys.first;
-        selectedIds
-          ..clear()
-          ..addAll([?activeId]);
-      }
-      await _links.remove(id)?.cancel();
-      lastError = '${visible?.name ?? id}: connection lost';
-      status = _connected.isEmpty ? 'No garlands connected' : 'Connected: ${_connected.length}';
+      _markWaiting(id, visible?.name ?? _connected[id]?.name ?? id);
     }
+    _syncKeepAlive();
+    _ensureRetry();
     notifyListeners();
   }
 
@@ -486,7 +560,10 @@ class LampRegistry extends ChangeNotifier {
     stopPattern();
     lamp.powerOn = on;
     notifyListeners();
-    await _serialize(() => _forTargets((target) => target.setPower(on)));
+    if (lamp.reachable) {
+      await _serialize(() => _forTargets((target) => target.setPower(on)));
+    }
+    await _persistRemembered();
   }
 
   Future<void> applySolidColor() async {
@@ -525,6 +602,7 @@ class LampRegistry extends ChangeNotifier {
       if (session.epoch != epoch) return;
       final lamp = _connected[id];
       if (lamp == null) return;
+      if (!lamp.reachable) return;
       try {
         await lamp.setColor(next);
         lastError = null;
@@ -533,6 +611,7 @@ class LampRegistry extends ChangeNotifier {
       }
       notifyListeners();
     });
+    await _persistRemembered();
   }
 
   void previewBrightness(int value) {
@@ -547,7 +626,10 @@ class LampRegistry extends ChangeNotifier {
     if (lamp == null) return;
     lamp.brightness = value.clamp(0, 100);
     notifyListeners();
-    await _serialize(() => lamp.setBrightness(lamp.brightness));
+    if (lamp.reachable) {
+      await _serialize(() => lamp.setBrightness(lamp.brightness));
+    }
+    await _persistRemembered();
   }
 
   Future<void> applyWhite(int value) async {
@@ -557,9 +639,12 @@ class LampRegistry extends ChangeNotifier {
     lamp.white = value.clamp(0, 255);
     lamp.powerOn = true;
     notifyListeners();
-    await _serialize(() async {
-      if (lamp.supportsWhite) await lamp.setWhite(lamp.white);
-    });
+    if (lamp.reachable) {
+      await _serialize(() async {
+        if (lamp.supportsWhite) await lamp.setWhite(lamp.white);
+      });
+    }
+    await _persistRemembered();
   }
 
   Future<void> applyMode(int modeId) async {
@@ -568,8 +653,13 @@ class LampRegistry extends ChangeNotifier {
     stopPattern();
     lamp.colorNeeded = false;
     lamp.powerOn = true;
+    lamp.activeModeId = modeId;
     notifyListeners();
-    await _serialize(() => lamp.setMode(modeId));
+    if (lamp.reachable) {
+      await _serialize(() => lamp.setMode(modeId));
+    }
+    notifyListeners();
+    await _persistRemembered();
   }
 
   void previewSpeed(int value) {
@@ -584,31 +674,51 @@ class LampRegistry extends ChangeNotifier {
     if (lamp == null) return;
     lamp.speed = value.clamp(0, 100);
     notifyListeners();
-    await lamp.setSpeed(lamp.speed);
+    if (lamp.reachable) {
+      await lamp.setSpeed(lamp.speed);
+    }
+    await _persistRemembered();
   }
 
   void startPattern(SoftwarePattern pattern) {
     final id = activeId;
-    final lamp = activeLamp;
-    if (id == null || lamp == null) return;
+    if (id == null) return;
     stopPattern();
+    _startPatternFor(id, pattern);
+    notifyListeners();
+    unawaited(_persistRemembered());
+  }
+
+  void _startPatternFor(String id, SoftwarePattern pattern) {
+    final lamp = _connected[id];
+    if (lamp == null) return;
+    _stopSession(id);
+    lamp.colorNeeded = true;
+    lamp.powerOn = true;
+    lamp.activeModeId = null;
+    if (!lamp.reachable) {
+      _heldPatterns[id] = pattern;
+      return;
+    }
+    _heldPatterns.remove(id);
     final session = _session(id);
     session.pattern = pattern;
     session.engine = SoftwarePatternEngine(pattern);
-    lamp.colorNeeded = true;
-    lamp.powerOn = true;
     session.timer = Timer.periodic(const Duration(milliseconds: 80), (_) {
       unawaited(_tickPattern(id));
     });
-    notifyListeners();
   }
 
   void stopPattern() {
     final id = activeId;
     if (id == null) return;
-    final hadPattern = _sessions[id]?.pattern != null;
+    final hadPattern = _sessions[id]?.pattern != null || _heldPatterns.containsKey(id);
     _stopSession(id);
-    if (hadPattern) notifyListeners();
+    _heldPatterns.remove(id);
+    if (hadPattern) {
+      notifyListeners();
+      unawaited(_persistRemembered());
+    }
   }
 
   void _stopSession(String id) {
@@ -626,7 +736,7 @@ class LampRegistry extends ChangeNotifier {
   Future<void> _tickPattern(String id) async {
     final session = _sessions[id];
     final lamp = _connected[id];
-    if (session == null || lamp == null || session.busy || session.engine == null) {
+    if (session == null || lamp == null || !lamp.reachable || session.busy || session.engine == null) {
       return;
     }
     final epoch = session.epoch;
@@ -711,21 +821,168 @@ class LampRegistry extends ChangeNotifier {
 
   Future<bool> _ensureBlePermissions() async {
     if (kIsWeb || !Platform.isAndroid) return true;
-    final permissions = <Permission>[
-      Permission.bluetoothScan,
-      Permission.bluetoothConnect,
-    ];
-    final statuses = await permissions.request();
-    final scan = statuses[Permission.bluetoothScan];
-    final connect = statuses[Permission.bluetoothConnect];
-    if ((scan?.isGranted ?? false) && (connect?.isGranted ?? false)) {
-      return true;
-    }
-    final location = await Permission.locationWhenInUse.request();
-    return location.isGranted;
+    await AppPermissions.ensureStartup();
+    return AppPermissions.bluetooth();
   }
 
   bool get _bleSupported => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
+  void _syncKeepAlive() {
+    final kept = _remembered.isNotEmpty ? _remembered.length : _connected.length;
+    unawaited(LampKeepAlive.sync(kept));
+  }
+
+  String _statusAfterLinkChange() {
+    if (_waiting.isNotEmpty) {
+      if (bluetoothOff) {
+        return 'Bluetooth is off. Garlands stay saved and reconnect when it is back.';
+      }
+      return _waiting.length == 1
+          ? 'Waiting for a garland to come back in range'
+          : 'Waiting for garlands to come back in range';
+    }
+    if (_connected.isEmpty) return 'No garlands connected';
+    return 'Connected: ${_connected.length}';
+  }
+
+  void _onBluetoothOff() {
+    bluetoothOff = true;
+    for (final lamp in _connected.values.toList()) {
+      if (lamp.link == LampLink.bluetooth) {
+        _markWaiting(lamp.id, lamp.name);
+      }
+    }
+    status = _remembered.isEmpty
+        ? 'Turn on Bluetooth'
+        : 'Bluetooth is off. Garlands stay saved and reconnect when it is back.';
+    lastError = null;
+    _syncKeepAlive();
+    _ensureRetry();
+    notifyListeners();
+  }
+
+  void _markWaiting(String id, String name) {
+    final lamp = _connected[id];
+    if (lamp == null) {
+      final saved = _remembered[id];
+      if (saved == null) return;
+      _holdPlaceholder(saved);
+    }
+    final held = _connected[id];
+    if (held == null) return;
+    final pattern = _sessions[id]?.pattern ?? _heldPatterns[id];
+    if (pattern != null) _heldPatterns[id] = pattern;
+    _stopSession(id);
+    held.reachable = false;
+    _waiting.add(id);
+    _remembered[id] = _snapshot(held);
+    unawaited(_persistRemembered());
+    status = bluetoothOff
+        ? 'Bluetooth is off. Garlands stay saved and reconnect when it is back.'
+        : 'Waiting for $name';
+    lastError = null;
+    _ensureRetry();
+    notifyListeners();
+  }
+
+  void _holdRememberedPlaceholders() {
+    for (final saved in _remembered.values) {
+      _holdPlaceholder(saved);
+    }
+    if (_waiting.isNotEmpty) {
+      status = _statusAfterLinkChange();
+    }
+  }
+
+  void _holdPlaceholder(SavedLamp saved) {
+    _rememberOrder(saved.id);
+    _visible.putIfAbsent(
+      saved.id,
+      () => VisibleLamp(
+        id: saved.id,
+        name: saved.name,
+        link: saved.link,
+        family: saved.family,
+        likelyLamp: true,
+        ip: saved.ip,
+        bleDevice: saved.link == LampLink.bluetooth && _bleSupported
+            ? BluetoothDevice.fromId(saved.id)
+            : null,
+      ),
+    );
+    if (_connected.containsKey(saved.id)) {
+      _waiting.add(saved.id);
+      _connected[saved.id]!.reachable = false;
+      return;
+    }
+    final lamp = ConnectedLamp(
+      id: saved.id,
+      name: saved.name,
+      link: saved.link,
+      family: saved.family,
+    );
+    _copySavedOnto(lamp, saved);
+    lamp.reachable = false;
+    _connected[saved.id] = lamp;
+    _waiting.add(saved.id);
+    if (activeId == null) selectLamp(saved.id);
+  }
+
+  void _copySavedOnto(ConnectedLamp lamp, SavedLamp saved) {
+    lamp.color = saved.color;
+    lamp.brightness = saved.brightness;
+    lamp.white = saved.white;
+    lamp.speed = saved.speed;
+    lamp.powerOn = saved.powerOn;
+    lamp.activeModeId = saved.modeId;
+    if (saved.pattern != null) {
+      lamp.colorNeeded = saved.pattern!.needsColor;
+      _heldPatterns[saved.id] = saved.pattern!;
+    } else {
+      lamp.colorNeeded = saved.modeId == null;
+    }
+  }
+
+  void _ensureRetry() {
+    if (_waiting.isEmpty) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      return;
+    }
+    _retryTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
+      unawaited(retryHeld());
+    });
+  }
+
+  Future<void> retryHeld() async {
+    if (_retrying || connecting || scanning || _waiting.isEmpty) return;
+    _retrying = true;
+    try {
+      final needsBle = _waiting.any((id) => _connected[id]?.link != LampLink.wifi);
+      if (needsBle && _bleSupported) {
+        try {
+          final adapter = await FlutterBluePlus.adapterState
+              .where((state) => state != BluetoothAdapterState.unknown)
+              .first
+              .timeout(const Duration(seconds: 2));
+          if (adapter != BluetoothAdapterState.on) {
+            _onBluetoothOff();
+            return;
+          }
+          bluetoothOff = false;
+        } catch (_) {
+          return;
+        }
+        if (!scanning) {
+          await _scanBle();
+        }
+      }
+      await _reconnectRemembered();
+    } finally {
+      _retrying = false;
+      _ensureRetry();
+    }
+  }
 
   bool _isIp(String value) {
     final parts = value.split('.');
@@ -735,6 +992,134 @@ class LampRegistry extends ChangeNotifier {
       if (number == null || number < 0 || number > 255) return false;
     }
     return true;
+  }
+
+  Future<void> _loadRemembered() async {
+    _remembered
+      ..clear()
+      ..addEntries([
+        for (final lamp in await _store.load()) MapEntry(lamp.id, lamp),
+      ]);
+  }
+
+  Future<void> _rememberConnected(ConnectedLamp lamp) async {
+    _remembered[lamp.id] = _snapshot(lamp);
+    await _persistRemembered();
+  }
+
+  SavedLamp _snapshot(ConnectedLamp lamp) {
+    return SavedLamp(
+      id: lamp.id,
+      name: lamp.name,
+      link: lamp.link,
+      family: lamp.family,
+      ip: lamp.link == LampLink.wifi ? lamp.id : null,
+      color: lamp.color,
+      brightness: lamp.brightness,
+      white: lamp.white,
+      speed: lamp.speed,
+      powerOn: lamp.powerOn,
+      modeId: lamp.activeModeId,
+      pattern: _sessions[lamp.id]?.pattern ?? _heldPatterns[lamp.id],
+    );
+  }
+
+  Future<void> _persistRemembered() async {
+    for (final lamp in _connected.values) {
+      _remembered[lamp.id] = _snapshot(lamp);
+    }
+    await _store.save(_remembered.values.toList());
+  }
+
+  bool _allRememberedBleVisible() {
+    final pending = _remembered.values.where(
+      (lamp) =>
+          lamp.link == LampLink.bluetooth &&
+          (_waiting.contains(lamp.id) || !_connected.containsKey(lamp.id)),
+    );
+    return pending.isNotEmpty &&
+        pending.every((lamp) => _visible.containsKey(lamp.id));
+  }
+
+  Future<void> _reconnectRemembered() async {
+    if (_remembered.isEmpty || connecting) return;
+    final missing = _remembered.values
+        .where((lamp) => _waiting.contains(lamp.id) || !_connected.containsKey(lamp.id))
+        .toList();
+    if (missing.isEmpty) return;
+
+    status = missing.length == 1
+        ? 'Reconnecting to ${missing.first.name}'
+        : 'Reconnecting to garlands';
+    notifyListeners();
+
+    final targets = <VisibleLamp>[];
+    for (final saved in missing) {
+      final visible = _visible[saved.id];
+      if (visible != null) {
+        targets.add(visible);
+        continue;
+      }
+      if (saved.link == LampLink.wifi) {
+        targets.add(
+          VisibleLamp(
+            id: saved.id,
+            name: saved.name,
+            link: LampLink.wifi,
+            family: saved.family,
+            likelyLamp: true,
+            ip: saved.ip ?? saved.id,
+          ),
+        );
+        continue;
+      }
+      if (!_bleSupported) continue;
+      targets.add(
+        VisibleLamp(
+          id: saved.id,
+          name: saved.name,
+          link: LampLink.bluetooth,
+          family: saved.family,
+          likelyLamp: true,
+          bleDevice: BluetoothDevice.fromId(saved.id),
+        ),
+      );
+    }
+    if (targets.isEmpty) return;
+    await connectMany(targets);
+  }
+
+  Future<void> _applySavedState(SavedLamp saved) async {
+    final lamp = _connected[saved.id];
+    if (lamp == null) return;
+    lamp.color = saved.color;
+    lamp.brightness = saved.brightness;
+    lamp.white = saved.white;
+    lamp.speed = saved.speed;
+    lamp.powerOn = saved.powerOn;
+    try {
+      if (!saved.powerOn) {
+        await lamp.setPower(false);
+      } else if (saved.pattern != null) {
+        lamp.colorNeeded = saved.pattern!.needsColor;
+        _startPatternFor(saved.id, saved.pattern!);
+      } else if (saved.modeId != null) {
+        lamp.colorNeeded = false;
+        await lamp.setMode(saved.modeId!);
+      } else if (saved.white > 0 && lamp.supportsWhite) {
+        lamp.colorNeeded = true;
+        await lamp.setWhite(saved.white);
+      } else {
+        lamp.colorNeeded = true;
+        await lamp.setColor(saved.color);
+        await lamp.setBrightness(saved.brightness);
+      }
+      lastError = null;
+    } catch (error) {
+      lastError = '${lamp.name}: $error';
+    }
+    notifyListeners();
+    await _persistRemembered();
   }
 
   @visibleForTesting
@@ -751,6 +1136,13 @@ class LampRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
+  @visibleForTesting
+  Future<void> holdRememberedForTest() async {
+    await _loadRemembered();
+    _holdRememberedPlaceholders();
+    notifyListeners();
+  }
+
   @override
   void dispose() {
     for (final id in _sessions.keys.toList()) {
@@ -758,6 +1150,7 @@ class LampRegistry extends ChangeNotifier {
     }
     _colorTimer?.cancel();
     _scanUiTimer?.cancel();
+    _retryTimer?.cancel();
     _adapterSub?.cancel();
     for (final link in _links.values) {
       unawaited(link.cancel());
@@ -766,6 +1159,7 @@ class LampRegistry extends ChangeNotifier {
     for (final lamp in _connected.values) {
       unawaited(lamp.disconnect());
     }
+    unawaited(LampKeepAlive.sync(0));
     super.dispose();
   }
 }
