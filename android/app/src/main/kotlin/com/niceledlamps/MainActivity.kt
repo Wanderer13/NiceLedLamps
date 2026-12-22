@@ -1,0 +1,476 @@
+package com.niceledlamps
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.wifi.WifiInfo
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.util.Log
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class MainActivity : FlutterActivity() {
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private var wifiBindCount = 0
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        requestLocalNetworkAccess()
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "niceledlamps/wifi")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "acquireMulticast" -> {
+                        acquireMulticastLock()
+                        result.success(null)
+                    }
+                    "releaseMulticast" -> {
+                        releaseMulticastLock()
+                        result.success(null)
+                    }
+                    "wifiInfo" -> result.success(readWifiInfo())
+                    "arpTable" -> result.success(readArpTable())
+                    "bindWifi" -> result.success(bindWifiNetwork())
+                    "unbindWifi" -> {
+                        unbindWifiNetwork()
+                        result.success(null)
+                    }
+                    "sweepLan" -> {
+                        val prefix = call.argument<String>("prefix") ?: ""
+                        Thread {
+                            try {
+                                val neighbors = sweepLan(prefix)
+                                runOnUiThread { result.success(neighbors) }
+                            } catch (error: Exception) {
+                                runOnUiThread {
+                                    result.error("sweep_failed", error.message, null)
+                                }
+                            }
+                        }.start()
+                    }
+                    "lanName" -> {
+                        val ip = call.argument<String>("ip") ?: ""
+                        Thread {
+                            val name = lookupLanName(ip)
+                            runOnUiThread { result.success(name) }
+                        }.start()
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun requestLocalNetworkAccess() {
+        if (Build.VERSION.SDK_INT < 36) return
+        if (checkSelfPermission("android.permission.ACCESS_LOCAL_NETWORK") ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        requestPermissions(arrayOf("android.permission.ACCESS_LOCAL_NETWORK"), 42)
+    }
+
+    private fun readWifiInfo(): Map<String, Any> {
+        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val wifiNetwork = findWifiNetwork(connectivity)
+        val link = connectivity.getLinkProperties(wifiNetwork ?: connectivity.activeNetwork)
+
+        var ip = ""
+        var prefix = 24
+        var gateway = ""
+        link?.linkAddresses?.forEach { address ->
+            val inet = address.address
+            if (inet is Inet4Address && !inet.isLoopbackAddress) {
+                ip = inet.hostAddress ?: ""
+                prefix = address.prefixLength
+            }
+        }
+        link?.routes?.forEach { route ->
+            val hop = route.gateway
+            if (route.isDefaultRoute && hop is Inet4Address) {
+                val candidate = hop.hostAddress ?: ""
+                if (candidate.isNotBlank() && candidate != "0.0.0.0") {
+                    gateway = candidate
+                }
+            }
+        }
+
+        val capabilities = wifiNetwork?.let { connectivity.getNetworkCapabilities(it) }
+        val transportInfo = capabilities?.transportInfo
+        val rawSsid = when (transportInfo) {
+            is WifiInfo -> transportInfo.ssid
+            else -> {
+                @Suppress("DEPRECATION")
+                wifi.connectionInfo?.ssid
+            }
+        } ?: ""
+        var ssid = cleanSsid(rawSsid)
+        if (ssid.isBlank()) {
+            @Suppress("DEPRECATION")
+            ssid = cleanSsid(wifi.connectionInfo?.ssid ?: "")
+        }
+
+        if (ip.isBlank() || looksLikeTunnel(wifiNetwork, connectivity, ip)) {
+            val wlan = readWlanAddress()
+            if (wlan != null) {
+                ip = wlan.first
+                prefix = wlan.second
+            }
+        }
+        if (ip.isBlank()) {
+            @Suppress("DEPRECATION")
+            val packed = wifi.connectionInfo?.ipAddress ?: 0
+            if (packed != 0) {
+                ip = packedToIp(packed)
+            }
+        }
+        if (gateway.isBlank() || gateway == "0.0.0.0") {
+            @Suppress("DEPRECATION")
+            val packedGateway = wifi.dhcpInfo?.gateway ?: 0
+            if (packedGateway != 0) {
+                gateway = packedToIp(packedGateway)
+            }
+        }
+        if (gateway == "0.0.0.0") {
+            gateway = ""
+        }
+
+        return mapOf(
+            "ssid" to ssid,
+            "ip" to ip,
+            "gateway" to gateway,
+            "prefix" to prefix,
+        )
+    }
+
+    private fun findWifiNetwork(connectivity: ConnectivityManager): Network? {
+        connectivity.allNetworks.forEach { network ->
+            val capabilities = connectivity.getNetworkCapabilities(network) ?: return@forEach
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+            ) {
+                return network
+            }
+        }
+        return null
+    }
+
+    private fun cleanSsid(raw: String): String {
+        val value = raw.trim('"')
+        return if (value.isBlank() || value == "<unknown ssid>" || value == "0x") "" else value
+    }
+
+    private fun looksLikeTunnel(
+        wifiNetwork: Network?,
+        connectivity: ConnectivityManager,
+        ip: String,
+    ): Boolean {
+        if (wifiNetwork == null) return true
+        val capabilities = connectivity.getNetworkCapabilities(wifiNetwork)
+        if (capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return true
+        val wlan = readWlanAddress() ?: return false
+        return ip != wlan.first
+    }
+
+    private fun readWlanAddress(): Pair<String, Int>? {
+        return try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            for (networkInterface in interfaces) {
+                val name = networkInterface.name.lowercase()
+                if (!name.contains("wlan") && !name.contains("wifi") && !name.contains("eth")) {
+                    continue
+                }
+                for (address in networkInterface.interfaceAddresses) {
+                    val inet = address.address
+                    if (inet is Inet4Address && !inet.isLoopbackAddress) {
+                        return inet.hostAddress.orEmpty() to address.networkPrefixLength.toInt()
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun packedToIp(packed: Int): String {
+        return listOf(
+            packed and 0xff,
+            packed shr 8 and 0xff,
+            packed shr 16 and 0xff,
+            packed shr 24 and 0xff,
+        ).joinToString(".")
+    }
+
+    private fun readArpTable(): List<Map<String, String>> {
+        val merged = LinkedHashMap<String, Map<String, String>>()
+        for (entry in readNetlinkNeighbors() + readProcArp() + readIpNeigh()) {
+            val ip = entry["ip"] ?: continue
+            if (!ip.contains('.')) continue
+            merged.putIfAbsent(ip, entry)
+        }
+        val result = merged.values.toList()
+        Log.i("LedLan", "neighbors=${result.size} $result")
+        return result
+    }
+
+    private fun readNetlinkNeighbors(): List<Map<String, String>> {
+        return try {
+            ArpLookup.dumpNeighbors()
+                .lineSequence()
+                .mapNotNull { line ->
+                    val parts = line.split('|')
+                    if (parts.size != 2) return@mapNotNull null
+                    val ip = parts[0].trim()
+                    val mac = parts[1].trim()
+                    if (!isUnicastNeighbor(ip, mac)) {
+                        return@mapNotNull null
+                    }
+                    mapOf("ip" to ip, "mac" to mac)
+                }
+                .toList()
+        } catch (error: Throwable) {
+            Log.w("LedLan", "netlink neighbors failed: ${error.message}")
+            emptyList()
+        }
+    }
+
+    private fun readProcArp(): List<Map<String, String>> {
+        val file = File("/proc/net/arp")
+        return try {
+            file.readLines().drop(1).mapNotNull { line ->
+                val parts = line.trim().split(Regex("\\s+"))
+                if (parts.size < 4) return@mapNotNull null
+                val ip = parts[0]
+                val mac = parts[3]
+                if (mac == "00:00:00:00:00:00") return@mapNotNull null
+                mapOf("ip" to ip, "mac" to mac)
+            }
+        } catch (error: Exception) {
+            Log.w("LedLan", "proc arp failed: ${error.message}")
+            emptyList()
+        }
+    }
+
+    private fun readIpNeigh(): List<Map<String, String>> {
+        return try {
+            val process = ProcessBuilder("/system/bin/ip", "neigh", "show").start()
+            val lines = process.inputStream.bufferedReader().readLines()
+            val errors = process.errorStream.bufferedReader().readText()
+            process.waitFor()
+            Log.i("LedLan", "ip neigh lines=${lines.size} err=$errors")
+            lines.mapNotNull { line ->
+                val parts = line.trim().split(Regex("\\s+"))
+                val ip = parts.firstOrNull() ?: return@mapNotNull null
+                val macIndex = parts.indexOf("lladdr")
+                if (macIndex < 0 || macIndex + 1 >= parts.size) return@mapNotNull null
+                val mac = parts[macIndex + 1]
+                if (mac == "00:00:00:00:00:00") return@mapNotNull null
+                mapOf("ip" to ip, "mac" to mac)
+            }
+        } catch (error: Exception) {
+            Log.w("LedLan", "ip neigh failed: ${error.message}")
+            emptyList()
+        }
+    }
+
+    private fun bindWifiNetwork(): Boolean {
+        val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val wifiNetwork = findWifiNetwork(connectivity) ?: return false
+        synchronized(this) {
+            val bound = connectivity.bindProcessToNetwork(wifiNetwork)
+            Log.i("LedLan", "process wifi bind=$bound network=$wifiNetwork")
+            if (bound) wifiBindCount++
+            return bound
+        }
+    }
+
+    private fun unbindWifiNetwork() {
+        val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        synchronized(this) {
+            if (wifiBindCount > 0) wifiBindCount--
+            if (wifiBindCount == 0) {
+                connectivity.bindProcessToNetwork(null)
+            }
+        }
+    }
+
+    private fun sweepLan(prefix: String): List<Map<String, String>> {
+        if (prefix.split('.').size != 3) return readArpTable()
+        val bound = bindWifiNetwork()
+        Log.i("LedLan", "wifi bind=$bound")
+        val found = ConcurrentHashMap<String, MutableMap<String, String>>()
+        try {
+            val pool = Executors.newFixedThreadPool(32)
+            val jobs = (1..254).map { host ->
+                pool.submit { touchHost("$prefix.$host") }
+            }
+            jobs.forEach { it.get(2, TimeUnit.SECONDS) }
+            pool.shutdownNow()
+            Thread.sleep(1200)
+            rememberNeighbors(prefix, found)
+            val names = Executors.newFixedThreadPool(16)
+            val nameJobs = found.keys.map { ip ->
+                names.submit {
+                    val name = queryNetbiosName(ip)
+                    if (name.isNotBlank()) {
+                        found[ip]?.set("name", name)
+                    }
+                }
+            }
+            nameJobs.forEach { runCatching { it.get(1, TimeUnit.SECONDS) } }
+            names.shutdownNow()
+        } catch (error: Exception) {
+            Log.w("LedLan", "sweep failed: ${error.message}")
+        } finally {
+            unbindWifiNetwork()
+        }
+        Log.i("LedLan", "found=${found.size} ${found.keys}")
+        return found.values.toList()
+    }
+
+    private fun rememberNeighbors(prefix: String, found: ConcurrentHashMap<String, MutableMap<String, String>>) {
+        for (entry in readArpTable()) {
+            val ip = entry["ip"] ?: continue
+            if (!ip.startsWith("$prefix.")) continue
+            val mac = entry["mac"].orEmpty()
+            if (!isUnicastNeighbor(ip, mac)) continue
+            found[ip] = entry.toMutableMap()
+        }
+    }
+
+    private fun isUnicastNeighbor(ip: String, mac: String): Boolean {
+        if (ip.isBlank() || mac.isBlank() || mac == "00:00:00:00:00:00") return false
+        if (mac.equals("ff:ff:ff:ff:ff:ff", ignoreCase = true)) return false
+        if (mac.startsWith("01:00:5e", ignoreCase = true) || mac.startsWith("33:33", ignoreCase = true)) {
+            return false
+        }
+        val last = ip.substringAfterLast('.').toIntOrNull() ?: return false
+        return last in 1..254
+    }
+
+    private fun touchHost(ip: String) {
+        var socket: DatagramSocket? = null
+        try {
+            socket = lanDatagram()
+            val address = InetAddress.getByName(ip)
+            socket.send(DatagramPacket(byteArrayOf(0), 1, address, 9))
+        } catch (_: Exception) {
+            // A failed send still starts ARP for this address.
+        } finally {
+            socket?.close()
+        }
+    }
+
+    private fun lanDatagram(): DatagramSocket {
+        val local = readWlanAddress()?.first
+        val socket = if (local.isNullOrBlank()) {
+            DatagramSocket()
+        } else {
+            DatagramSocket(InetSocketAddress(local, 0))
+        }
+        return socket
+    }
+
+    private fun lookupLanName(ip: String): String {
+        if (ip.isBlank()) return ""
+        val netbios = queryNetbiosName(ip)
+        if (netbios.isNotBlank()) return netbios
+        return try {
+            val host = InetAddress.getByName(ip).canonicalHostName.trim()
+            if (host.isBlank() || host == ip) "" else host
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun queryNetbiosName(ip: String): String {
+        var socket: DatagramSocket? = null
+        return try {
+            socket = lanDatagram()
+            socket.soTimeout = 350
+            val query = netbiosNodeStatusQuery()
+            val address = InetAddress.getByName(ip)
+            socket.send(DatagramPacket(query, query.size, address, 137))
+            val buffer = ByteArray(512)
+            val response = DatagramPacket(buffer, buffer.size)
+            socket.receive(response)
+            parseNetbiosName(response.data, response.length)
+        } catch (_: Exception) {
+            ""
+        } finally {
+            socket?.close()
+        }
+    }
+
+    private fun netbiosNodeStatusQuery(): ByteArray {
+        val packet = ByteArray(50)
+        packet[0] = 0x4e
+        packet[1] = 0x42
+        packet[5] = 0x01
+        packet[12] = 0x20
+        val encoded = "CKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        for (index in encoded.indices) {
+            packet[13 + index] = encoded[index].code.toByte()
+        }
+        packet[45] = 0x00
+        packet[46] = 0x00
+        packet[47] = 0x21
+        packet[48] = 0x00
+        packet[49] = 0x01
+        return packet
+    }
+
+    private fun parseNetbiosName(data: ByteArray, length: Int): String {
+        if (length < 57) return ""
+        val nameCount = data[56].toInt() and 0xff
+        var offset = 57
+        repeat(nameCount) {
+            if (offset + 18 > length) return ""
+            val raw = String(data, offset, 15, Charsets.US_ASCII).trim()
+            val type = data[offset + 15].toInt() and 0xff
+            val flags = ((data[offset + 16].toInt() and 0xff) shl 8) or (data[offset + 17].toInt() and 0xff)
+            val group = flags and 0x8000 != 0
+            if (!group && raw.isNotBlank() && (type == 0x00 || type == 0x20)) {
+                return raw
+            }
+            offset += 18
+        }
+        return ""
+    }
+
+    private fun acquireMulticastLock() {
+        if (multicastLock?.isHeld == true) return
+        val wifi = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        multicastLock = wifi.createMulticastLock("nice_led_lamps_discovery").apply {
+            setReferenceCounted(false)
+            acquire()
+        }
+    }
+
+    private fun releaseMulticastLock() {
+        val lock = multicastLock ?: return
+        if (lock.isHeld) {
+            lock.release()
+        }
+        multicastLock = null
+    }
+
+    override fun onDestroy() {
+        releaseMulticastLock()
+        super.onDestroy()
+    }
+}

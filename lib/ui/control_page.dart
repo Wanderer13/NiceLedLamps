@@ -1,0 +1,245 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../ble/lamp_connection.dart';
+import '../ble/lamp_registry.dart';
+import '../patterns/builtin_modes.dart';
+import '../patterns/software_patterns.dart';
+import '../protocol/lamp_models.dart';
+import 'color_wheel.dart';
+
+class ControlPage extends StatefulWidget {
+  const ControlPage({super.key, required this.registry});
+
+  final LampRegistry registry;
+
+  @override
+  State<ControlPage> createState() => _ControlPageState();
+}
+
+class _ControlPageState extends State<ControlPage> {
+  @override
+  void initState() {
+    super.initState();
+    widget.registry.addListener(_onChange);
+  }
+
+  @override
+  void dispose() {
+    widget.registry.removeListener(_onChange);
+    widget.registry.stopPattern();
+    super.dispose();
+  }
+
+  void _onChange() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Rhythms')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [ControlPanel(registry: widget.registry)],
+      ),
+    );
+  }
+}
+
+class ControlPanel extends StatelessWidget {
+  const ControlPanel({super.key, required this.registry});
+
+  final LampRegistry registry;
+
+  @override
+  Widget build(BuildContext context) {
+    final modes = _modesForTargets(registry.targets);
+    final showWhite = registry.targets.any((lamp) => lamp.supportsWhite);
+    final steady = registry.activePattern == null && registry.colorNeeded;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                registry.activeLamp == null
+                    ? 'Control'
+                    : 'Control ${registry.activeLamp!.name}',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+            ),
+            const Text('Power'),
+            Switch(
+              value: registry.powerOn,
+              onChanged: registry.targets.isEmpty ? null : registry.applyPower,
+            ),
+          ],
+        ),
+        if (registry.targets.isEmpty)
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text('No garland is selected'),
+          ),
+        const SizedBox(height: 8),
+        Text('Rhythm', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilterChip(
+              label: const Text('Steady'),
+              selected: steady,
+              onSelected: registry.targets.isEmpty
+                  ? null
+                  : (_) => registry.applySolidColor(),
+            ),
+            for (final pattern in SoftwarePattern.values)
+              FilterChip(
+                label: Text(pattern.label),
+                selected: registry.activePattern == pattern,
+                onSelected: registry.targets.isEmpty
+                    ? null
+                    : (selected) {
+                        if (selected) {
+                          registry.startPattern(pattern);
+                        } else {
+                          registry.stopPattern();
+                        }
+                      },
+              ),
+          ],
+        ),
+        if (registry.connected.isNotEmpty) ...[
+          const SizedBox(height: 20),
+          Text('Color', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final preset in _presets)
+                ChoiceChip(
+                  label: Text(preset.name),
+                  selected: registry.color.hex == preset.color.hex,
+                  avatar: CircleAvatar(
+                    backgroundColor: Color.fromARGB(
+                      255,
+                      preset.color.r,
+                      preset.color.g,
+                      preset.color.b,
+                    ),
+                  ),
+                  onSelected: registry.targets.isEmpty
+                      ? null
+                      : (_) => registry.applyColor(preset.color),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          ColorWheel(
+            color: registry.color,
+            onChanged: (color) => registry.applyColor(color, immediate: false),
+            onChangeEnd: (color) => registry.applyColor(color),
+          ),
+        ],
+        const SizedBox(height: 8),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: const Text('More options'),
+          children: [
+            Text('Brightness ${registry.brightness}%'),
+            Slider(
+              value: registry.brightness.toDouble(),
+              max: 100,
+              onChanged: registry.targets.isEmpty
+                  ? null
+                  : (value) => registry.previewBrightness(value.round()),
+              onChangeEnd: registry.targets.isEmpty
+                  ? null
+                  : (value) => registry.applyBrightness(value.round()),
+            ),
+            Text('Speed ${registry.speed}%'),
+            Slider(
+              value: registry.speed.toDouble(),
+              max: 100,
+              onChanged: registry.targets.isEmpty
+                  ? null
+                  : (value) => registry.previewSpeed(value.round()),
+              onChangeEnd: registry.targets.isEmpty
+                  ? null
+                  : (value) => registry.applySpeed(value.round()),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text('Lamp rhythms', style: Theme.of(context).textTheme.titleMedium),
+            ),
+            const SizedBox(height: 8),
+            if (modes.isEmpty)
+              const Align(
+                alignment: Alignment.centerLeft,
+                child: Text('This garland uses the rhythms above.'),
+              )
+            else
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final mode in modes)
+                    ActionChip(
+                      label: Text(mode.name),
+                      onPressed: registry.targets.isEmpty ? null : () => registry.applyMode(mode.id),
+                    ),
+                ],
+              ),
+            if (showWhite) ...[
+              const SizedBox(height: 8),
+              Text('White ${registry.white}'),
+              Slider(
+                value: registry.white.toDouble(),
+                max: 255,
+                onChanged: (value) => registry.applyWhite(value.round()),
+              ),
+            ],
+          ],
+        ),
+        if (registry.lastError != null) ...[
+          const SizedBox(height: 12),
+          Text(
+            registry.lastError!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+      ],
+    );
+  }
+
+  List<LightMode> _modesForTargets(List<ConnectedLamp> lamps) {
+    if (lamps.isEmpty) return const [];
+    final families = lamps.map((lamp) => lamp.family).toSet();
+    if (families.length != 1) return const [];
+    return modesFor(families.first);
+  }
+}
+
+class _Preset {
+  const _Preset(this.name, this.color);
+
+  final String name;
+  final RgbColor color;
+}
+
+const List<_Preset> _presets = [
+  _Preset('Red', RgbColor(255, 0, 0)),
+  _Preset('Orange', RgbColor(255, 120, 0)),
+  _Preset('Yellow', RgbColor(255, 220, 0)),
+  _Preset('Green', RgbColor(0, 200, 40)),
+  _Preset('Cyan', RgbColor(0, 180, 255)),
+  _Preset('Blue', RgbColor(40, 60, 255)),
+  _Preset('Purple', RgbColor(180, 0, 255)),
+  _Preset('Pink', RgbColor(255, 80, 160)),
+  _Preset('Warm', RgbColor(255, 170, 90)),
+  _Preset('White', RgbColor(255, 255, 255)),
+];

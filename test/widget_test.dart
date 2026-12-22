@@ -1,0 +1,169 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:led_control/app.dart';
+import 'package:led_control/ble/lamp_connection.dart';
+import 'package:led_control/ble/lamp_registry.dart';
+import 'package:led_control/patterns/software_patterns.dart';
+import 'package:led_control/protocol/lamp_models.dart';
+import 'package:led_control/ui/control_page.dart';
+import 'package:material_ui/material_ui.dart';
+
+void main() {
+  testWidgets('opens on garland search with a separate devices tab', (tester) async {
+    await tester.pumpWidget(const LedApp(autoScan: false));
+    expect(find.text('Nice LED Lamps'), findsOneWidget);
+    expect(find.text('Garlands'), findsOneWidget);
+    expect(find.text('Devices'), findsOneWidget);
+    expect(find.text('Choose a garland'), findsOneWidget);
+    expect(find.text('Add a Wi-Fi lamp'), findsOneWidget);
+    expect(find.text('Lamp address'), findsNothing);
+    expect(find.text('Show all Bluetooth devices'), findsNothing);
+  });
+
+  testWidgets('devices tab lists other bluetooth and wifi clients', (tester) async {
+    await tester.pumpWidget(const LedApp(autoScan: false));
+    await tester.tap(find.text('Devices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nearby Bluetooth'), findsOneWidget);
+    expect(find.text('Wi-Fi network'), findsOneWidget);
+  });
+
+  test('garland order stays stable when signal strength changes', () {
+    final registry = LampRegistry();
+    addTearDown(registry.dispose);
+    registry.rememberVisibleForTest(
+      VisibleLamp(
+        id: 'b',
+        name: 'IOTBTE41',
+        link: LampLink.bluetooth,
+        family: ProtocolFamily.lednet,
+        likelyLamp: true,
+        rssi: -40,
+      ),
+    );
+    registry.rememberVisibleForTest(
+      VisibleLamp(
+        id: 'a',
+        name: 'MELK-OC21',
+        link: LampLink.bluetooth,
+        family: ProtocolFamily.elk,
+        likelyLamp: true,
+        rssi: -80,
+      ),
+    );
+    expect(registry.garlands.map((lamp) => lamp.id), ['b', 'a']);
+
+    registry.rememberVisibleForTest(
+      VisibleLamp(
+        id: 'b',
+        name: 'IOTBTE41',
+        link: LampLink.bluetooth,
+        family: ProtocolFamily.lednet,
+        likelyLamp: true,
+        rssi: -90,
+      ),
+    );
+    registry.rememberVisibleForTest(
+      VisibleLamp(
+        id: 'a',
+        name: 'MELK-OC21',
+        link: LampLink.bluetooth,
+        family: ProtocolFamily.elk,
+        likelyLamp: true,
+        rssi: -30,
+      ),
+    );
+    expect(registry.garlands.map((lamp) => lamp.id), ['b', 'a']);
+  });
+
+  testWidgets('connected garlands show rhythm and color controls', (tester) async {
+    final registry = LampRegistry();
+    addTearDown(registry.dispose);
+    registry.attachConnectedForTest(
+      ConnectedLamp(
+        id: 'lamp-a',
+        name: 'ELK-A',
+        link: LampLink.bluetooth,
+        family: ProtocolFamily.elk,
+      ),
+    );
+    registry.attachConnectedForTest(
+      ConnectedLamp(
+        id: 'lamp-b',
+        name: 'Triones-B',
+        link: LampLink.bluetooth,
+        family: ProtocolFamily.triones,
+      ),
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(home: ControlPage(registry: registry)),
+    );
+
+    expect(find.text('Rhythms'), findsWidgets);
+    expect(find.text('Rhythm'), findsOneWidget);
+    expect(find.text('Steady'), findsOneWidget);
+    expect(find.text('Color'), findsOneWidget);
+    expect(find.text('Red'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('More options'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More options'));
+    await tester.pumpAndSettle();
+    registry.clearTargets();
+    await tester.pump();
+    expect(registry.targets, isEmpty);
+    expect(find.text('No garland is selected'), findsOneWidget);
+
+    registry.selectLamp('lamp-a');
+    await tester.pump();
+    expect(registry.targets.map((lamp) => lamp.id), ['lamp-a']);
+
+    final redPreset = find.widgetWithText(ChoiceChip, 'Red');
+    await tester.ensureVisible(redPreset);
+    await tester.pumpAndSettle();
+    await tester.tap(redPreset);
+    await tester.pump();
+    expect(registry.color.hex, '#FF0000');
+    expect(
+      registry.connected.firstWhere((lamp) => lamp.id == 'lamp-a').color.hex,
+      '#FF0000',
+    );
+    expect(
+      registry.connected.firstWhere((lamp) => lamp.id == 'lamp-b').color.hex,
+      isNot('#FF0000'),
+    );
+
+    registry.attachConnectedForTest(
+      ConnectedLamp(
+        id: 'lamp-c',
+        name: 'LEDnet-C',
+        link: LampLink.bluetooth,
+        family: ProtocolFamily.lednet,
+      ),
+    );
+    registry.selectLamp('lamp-b');
+    await tester.pump();
+    expect(registry.targets.map((lamp) => lamp.id), ['lamp-b']);
+    expect(registry.color.hex, isNot('#FF0000'));
+    expect(registry.connected, hasLength(3));
+
+    registry.startPattern(SoftwarePattern.rainbow);
+    await tester.pump();
+    expect(find.text('Color'), findsOneWidget);
+
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Blue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Blue'));
+    await tester.pump();
+    expect(registry.activePattern, isNull);
+    expect(registry.color.hex, '#283CFF');
+    expect(
+      registry.connected.firstWhere((lamp) => lamp.id == 'lamp-a').color.hex,
+      '#FF0000',
+    );
+    expect(
+      registry.connected.firstWhere((lamp) => lamp.id == 'lamp-c').color.hex,
+      isNot('#283CFF'),
+    );
+  });
+}
