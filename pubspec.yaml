@@ -1,7 +1,7 @@
 name: led_control
 description: Control Chinese LED lamps and garlands over Bluetooth and Wi-Fi.
 publish_to: "none"
-version: 1.0.0+1
+version: 1.1.0+2
 
 environment:
   sdk: ^3.14.4

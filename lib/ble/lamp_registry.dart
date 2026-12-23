@@ -131,7 +131,20 @@ class LampRegistry extends ChangeNotifier {
 
   bool isTargetSelected(String id) => activeId == id;
 
-  RgbColor get color => activeLamp?.color ?? const RgbColor(255, 140, 32);
+  RgbColor get color {
+    final lamp = activeLamp;
+    if (lamp == null) return const RgbColor(255, 140, 32);
+    if (activePattern == SoftwarePattern.pace) {
+      final slot = lamp.paceSlot.clamp(0, lamp.paceColors.length - 1);
+      return lamp.paceColors[slot];
+    }
+    return lamp.color;
+  }
+
+  List<RgbColor> get paceColors =>
+      activeLamp?.paceColors ?? SoftwarePatternEngine.defaultPaceColors;
+
+  int get paceSlot => activeLamp?.paceSlot ?? 0;
   int get brightness => activeLamp?.brightness ?? 100;
   int get white => activeLamp?.white ?? 0;
   int get speed => activeLamp?.speed ?? 60;
@@ -575,10 +588,61 @@ class LampRegistry extends ChangeNotifier {
     await applyColor(lamp.color);
   }
 
+  void selectPaceSlot(int slot) {
+    final lamp = activeLamp;
+    if (lamp == null || lamp.paceColors.isEmpty) return;
+    lamp.paceSlot = slot.clamp(0, lamp.paceColors.length - 1);
+    notifyListeners();
+  }
+
+  Future<void> addPaceColor([RgbColor? color]) async {
+    final lamp = activeLamp;
+    if (lamp == null) return;
+    if (lamp.paceColors.length >= SoftwarePatternEngine.maxPaceColors) return;
+    lamp.paceColors.add(color ?? colorForPaceAdd(lamp));
+    lamp.paceSlot = lamp.paceColors.length - 1;
+    notifyListeners();
+    await _persistRemembered();
+  }
+
+  Future<void> removePaceColor() async {
+    final lamp = activeLamp;
+    if (lamp == null) return;
+    if (lamp.paceColors.length <= SoftwarePatternEngine.minPaceColors) return;
+    final slot = lamp.paceSlot.clamp(0, lamp.paceColors.length - 1);
+    lamp.paceColors.removeAt(slot);
+    lamp.paceSlot = slot.clamp(0, lamp.paceColors.length - 1);
+    notifyListeners();
+    await _persistRemembered();
+  }
+
+  RgbColor colorForPaceAdd(ConnectedLamp lamp) {
+    const extras = [
+      RgbColor(0, 180, 255),
+      RgbColor(255, 80, 160),
+      RgbColor(255, 255, 255),
+      RgbColor(255, 170, 90),
+    ];
+    for (final color in extras) {
+      if (lamp.paceColors.every((item) => item.hex != color.hex)) return color;
+    }
+    return extras[lamp.paceColors.length % extras.length];
+  }
+
   Future<void> applyColor(RgbColor next, {bool immediate = true}) async {
     final lamp = activeLamp;
     final id = activeId;
     if (lamp == null || id == null) return;
+    if (activePattern == SoftwarePattern.pace) {
+      final slot = lamp.paceSlot.clamp(0, lamp.paceColors.length - 1);
+      lamp.paceColors[slot] = next;
+      lamp.colorNeeded = true;
+      lamp.white = 0;
+      lamp.powerOn = true;
+      notifyListeners();
+      await _persistRemembered();
+      return;
+    }
     stopPattern();
     lamp.colorNeeded = true;
     lamp.color = next;
@@ -674,6 +738,8 @@ class LampRegistry extends ChangeNotifier {
     if (lamp == null) return;
     lamp.speed = value.clamp(0, 100);
     notifyListeners();
+    final id = activeId;
+    if (id != null) _restartPatternTimer(id);
     if (lamp.reachable) {
       await lamp.setSpeed(lamp.speed);
     }
@@ -693,7 +759,7 @@ class LampRegistry extends ChangeNotifier {
     final lamp = _connected[id];
     if (lamp == null) return;
     _stopSession(id);
-    lamp.colorNeeded = true;
+    lamp.colorNeeded = pattern.needsColor;
     lamp.powerOn = true;
     lamp.activeModeId = null;
     if (!lamp.reachable) {
@@ -704,7 +770,25 @@ class LampRegistry extends ChangeNotifier {
     final session = _session(id);
     session.pattern = pattern;
     session.engine = SoftwarePatternEngine(pattern);
-    session.timer = Timer.periodic(const Duration(milliseconds: 80), (_) {
+    session.timer = Timer.periodic(_patternInterval(lamp.speed, pattern), (_) {
+      unawaited(_tickPattern(id));
+    });
+  }
+
+  Duration _patternInterval(int speed, [SoftwarePattern? pattern]) {
+    final level = speed.clamp(0, 100);
+    if (pattern == SoftwarePattern.pace) {
+      return Duration(milliseconds: (140 - level).clamp(40, 140));
+    }
+    return Duration(milliseconds: (240 - level * 2).clamp(40, 240));
+  }
+
+  void _restartPatternTimer(String id) {
+    final lamp = _connected[id];
+    final session = _sessions[id];
+    if (lamp == null || session == null || session.pattern == null) return;
+    session.timer?.cancel();
+    session.timer = Timer.periodic(_patternInterval(lamp.speed, session.pattern), (_) {
       unawaited(_tickPattern(id));
     });
   }
@@ -747,8 +831,15 @@ class LampRegistry extends ChangeNotifier {
         if (session.epoch != epoch || engine == null || session.engine != engine) {
           return;
         }
-        final next = engine.next(lamp.color);
-        await lamp.setColor(next, ensurePower: false, remember: false);
+        if (session.pattern?.usesSegments == true &&
+            lamp.family == ProtocolFamily.lednet) {
+          await lamp.setSegmentColors(
+            engine.nextSegments(lamp.segmentCount, paceColors: lamp.paceColors),
+          );
+        } else {
+          final next = engine.next(lamp.color, paceColors: lamp.paceColors);
+          await lamp.setColor(next, ensurePower: false, remember: false);
+        }
       });
     } catch (error) {
       lastError = '${lamp.name}: $error';
@@ -930,16 +1021,17 @@ class LampRegistry extends ChangeNotifier {
 
   void _copySavedOnto(ConnectedLamp lamp, SavedLamp saved) {
     lamp.color = saved.color;
+    lamp.paceColors = List<RgbColor>.from(saved.paceColors);
     lamp.brightness = saved.brightness;
     lamp.white = saved.white;
     lamp.speed = saved.speed;
     lamp.powerOn = saved.powerOn;
-    lamp.activeModeId = saved.modeId;
+    lamp.activeModeId = null;
     if (saved.pattern != null) {
       lamp.colorNeeded = saved.pattern!.needsColor;
       _heldPatterns[saved.id] = saved.pattern!;
     } else {
-      lamp.colorNeeded = saved.modeId == null;
+      lamp.colorNeeded = true;
     }
   }
 
@@ -1015,6 +1107,7 @@ class LampRegistry extends ChangeNotifier {
       family: lamp.family,
       ip: lamp.link == LampLink.wifi ? lamp.id : null,
       color: lamp.color,
+      paceColors: List<RgbColor>.from(lamp.paceColors),
       brightness: lamp.brightness,
       white: lamp.white,
       speed: lamp.speed,
@@ -1093,6 +1186,7 @@ class LampRegistry extends ChangeNotifier {
     final lamp = _connected[saved.id];
     if (lamp == null) return;
     lamp.color = saved.color;
+    lamp.paceColors = List<RgbColor>.from(saved.paceColors);
     lamp.brightness = saved.brightness;
     lamp.white = saved.white;
     lamp.speed = saved.speed;
@@ -1103,9 +1197,6 @@ class LampRegistry extends ChangeNotifier {
       } else if (saved.pattern != null) {
         lamp.colorNeeded = saved.pattern!.needsColor;
         _startPatternFor(saved.id, saved.pattern!);
-      } else if (saved.modeId != null) {
-        lamp.colorNeeded = false;
-        await lamp.setMode(saved.modeId!);
       } else if (saved.white > 0 && lamp.supportsWhite) {
         lamp.colorNeeded = true;
         await lamp.setWhite(saved.white);

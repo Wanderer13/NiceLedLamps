@@ -25,7 +25,7 @@ This order matters because the name `LEDBLE` appears in more than one family, an
 | Speed 0–100 | `7E 04 02 speed FF FF FF 00 EF` |
 | Mode | `7E 05 03 mode 03 FF FF 00 EF` |
 
-Modes occupy `0x80`–`0x9C`, 29 in total.
+Built-in lamp effects start at `0x87`. Solid colors use the RGB color command, not modes `0x80`–`0x86`. The app uses phone modes for the shared control list.
 
 If the name contains the literal `ELK-*`, commands `0x01`, `0x03`, and `0x04` are sent encrypted: the header becomes `AA … 55`, and the frame grows from 9 to 21 bytes. Ordinary `ELK-BLEDOM` lamps do not use that encryption.
 
@@ -93,6 +93,7 @@ This unit uses the segment command set:
 | Power on | `3B 23 00 00 00 00 00 00 00 32 00 00` plus checksum |
 | Power off | `3B 24 …` plus checksum |
 | Solid color | `E1 03 00 14 00 00 14` then 20 entries of `A1 hueSat brightness` |
+| Segment colors | the same `E1 03` frame, with a separate hue, saturation, and brightness for each segment |
 | Scene | `E1 01 00 brightness mode variant direction density speed 00 A1 00 00 00 count` plus palette |
 
 Hue and saturation share two bytes: `(hue << 7) | saturation`. Brightness is 0–100. A color write needs a negotiated MTU large enough for the 95-byte frame.
@@ -122,6 +123,8 @@ The controller accepts one TCP connection. Modes match Zengge: `0x25`–`0x38`.
 
 ## Phone rhythms
 
-Rainbow, breath, strobe, candle, fade, wave, sparkle, heartbeat, and chase are not stored in the lamp. The phone sends color about every 80 ms, so a rhythm stops when the lamp disconnects.
+Rainbow, breath, strobe, candle, fade, wave, sparkle, rush, disco, twinkle, comet, neon, and pace are not stored in the lamp. The phone sends color on a timer set by Speed, so a rhythm stops when the lamp disconnects.
 
-Breath, strobe, sparkle, and heartbeat use the selected color. Rainbow, candle, fade, wave, and chase choose their own colors.
+Breath, strobe, sparkle, twinkle, and pace use the selected colors. Rainbow, candle, fade, wave, rush, disco, comet, and neon choose their own colors. Purple is sent as RGB `(180, 0, 255)`.
+
+Pace walks the chosen color list. The default chase is green, yellow, orange, red, purple, and blue. The list can hold 2 to 12 colors. On LEDnet the phone writes one color per segment and shifts that pattern by one segment on each tick. Other families receive the same colors as a whole-strip cycle, because those protocols set one color for the lamp.

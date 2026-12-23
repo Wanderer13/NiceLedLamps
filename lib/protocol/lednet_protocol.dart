@@ -1,6 +1,8 @@
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'lamp_models.dart';
+
 class LednetScene {
   const LednetScene({
     required this.performMode,
@@ -85,6 +87,26 @@ class LednetProtocol {
     final count = segments.clamp(1, defaultSegments);
     final payload = <int>[0xE1, 0x03, 0x00, count, 0x00, 0x00, count];
     for (var i = 0; i < count; i++) {
+      payload.addAll([0xA1, packed.hi, packed.lo, level]);
+    }
+    return wrap(payload, seq: seq);
+  }
+
+  static Uint8List segmentColors(
+    List<RgbColor> colors, {
+    int brightness = 100,
+    int segments = defaultSegments,
+    int seq = 0,
+  }) {
+    final count = segments.clamp(1, defaultSegments);
+    final payload = <int>[0xE1, 0x03, 0x00, count, 0x00, 0x00, count];
+    for (var i = 0; i < count; i++) {
+      final color = colors.isEmpty
+          ? const RgbColor(0, 0, 0)
+          : colors[i % colors.length];
+      final hsv = _rgbToHsv(color.r, color.g, color.b);
+      final packed = packHueSaturation(hsv.hue, hsv.saturation);
+      final level = max(1, min(100, ((brightness.clamp(0, 100) * hsv.value) / 100).round()));
       payload.addAll([0xA1, packed.hi, packed.lo, level]);
     }
     return wrap(payload, seq: seq);

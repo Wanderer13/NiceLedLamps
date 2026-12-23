@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
+import '../patterns/software_patterns.dart';
 import '../protocol/elk_protocol.dart';
 import '../protocol/lamp_models.dart';
 import '../protocol/lednet_protocol.dart';
@@ -35,6 +36,8 @@ class ConnectedLamp {
 
   bool powerOn = true;
   RgbColor color = const RgbColor(255, 160, 40);
+  List<RgbColor> paceColors = List<RgbColor>.from(SoftwarePatternEngine.defaultPaceColors);
+  int paceSlot = 0;
   int brightness = 100;
   int white = 0;
   int speed = 60;
@@ -111,6 +114,24 @@ class ConnectedLamp {
       case ProtocolFamily.unknown:
         throw StateError('Lamp protocol is unknown');
     }
+  }
+
+  Future<void> setSegmentColors(List<RgbColor> colors) async {
+    if (family != ProtocolFamily.lednet) {
+      if (colors.isEmpty) return;
+      await setColor(colors.first, ensurePower: false, remember: false);
+      return;
+    }
+    powerOn = true;
+    activeModeId = null;
+    await _writeBle(
+      LednetProtocol.segmentColors(
+        colors,
+        brightness: brightness,
+        segments: segmentCount,
+        seq: _nextLednetSeq(),
+      ),
+    );
   }
 
   Future<void> setBrightness(int percent) async {

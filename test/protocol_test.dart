@@ -15,6 +15,7 @@ void main() {
     expect(ElkProtocol.power(true), [0x7E, 0x04, 0x04, 0x01, 0x00, 0x01, 0xFF, 0x00, 0xEF]);
     expect(ElkProtocol.power(false), [0x7E, 0x04, 0x04, 0x00, 0x00, 0x00, 0xFF, 0x00, 0xEF]);
     expect(ElkProtocol.color(255, 16, 0), [0x7E, 0x07, 0x05, 0x03, 255, 16, 0, 0x10, 0xEF]);
+    expect(ElkProtocol.color(180, 0, 255), [0x7E, 0x07, 0x05, 0x03, 180, 0, 255, 0x10, 0xEF]);
     expect(ElkProtocol.brightness(40), [0x7E, 0x04, 0x01, 40, 0xFF, 0xFF, 0xFF, 0x00, 0xEF]);
     expect(ElkProtocol.mode(0x80), [0x7E, 0x05, 0x03, 0x80, 0x03, 0xFF, 0xFF, 0x00, 0xEF]);
     expect(elkModes, hasLength(29));
@@ -164,6 +165,8 @@ void main() {
     expect(blue.length, 95);
     expect(blue.sublist(7, 15), [0x0B, 0xE1, 0x03, 0x00, 0x14, 0x00, 0x00, 0x14]);
     expect(blue.sublist(15, 19), [0xA1, 0x78, 0x64, 0x64]);
+    final purple = LednetProtocol.color(180, 0, 255, brightness: 100, segments: 20);
+    expect(purple.sublist(15, 19), [0xA1, 0x8D, 0x64, 0x64]);
     expect(LednetProtocol.color(0, 0, 255, seq: 4)[1], 4);
     expect(LednetProtocol.power(true, seq: 3)[1], 3);
     expect(LednetProtocol.segmentsForMtu(23), 1);
@@ -175,6 +178,7 @@ void main() {
     expect(MrStarProtocol.power(true), [0xBC, 0x01, 0x01, 0x01, 0x55]);
     expect(MrStarProtocol.power(false), [0xBC, 0x01, 0x01, 0x00, 0x55]);
     expect(MrStarProtocol.color(255, 0, 0), [0xBC, 0x04, 0x06, 0x00, 0x00, 0x03, 0xE8, 0x00, 0x00, 0x55]);
+    expect(MrStarProtocol.color(180, 0, 255), [0xBC, 0x04, 0x06, 0x01, 0x1A, 0x03, 0xE8, 0x00, 0x00, 0x55]);
     expect(MrStarProtocol.brightness(100), [0xBC, 0x05, 0x06, 0x03, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x55]);
     expect(MrStarProtocol.mode(91), [0xBC, 0x06, 0x02, 0x00, 0x5B, 0x55]);
     expect(MrStarProtocol.speed(40), [0xBC, 0x08, 0x01, 0x28, 0x55]);
@@ -187,29 +191,64 @@ void main() {
   test('own rhythms ask for a color only when the effect uses it', () {
     expect(SoftwarePattern.breath.needsColor, isTrue);
     expect(SoftwarePattern.sparkle.needsColor, isTrue);
+    expect(SoftwarePattern.twinkle.needsColor, isTrue);
     expect(SoftwarePattern.rainbow.needsColor, isFalse);
     expect(SoftwarePattern.candle.needsColor, isFalse);
-    expect(SoftwarePattern.values, hasLength(9));
+    expect(SoftwarePattern.rush.needsColor, isFalse);
+    expect(SoftwarePattern.wave.needsColor, isFalse);
+    expect(SoftwarePattern.pace.needsColor, isTrue);
+    expect(SoftwarePattern.pace.usesSegments, isTrue);
+    expect(visiblePatterns, contains(SoftwarePattern.wave));
+    expect(visiblePatterns, containsAll([
+      SoftwarePattern.rush,
+      SoftwarePattern.disco,
+      SoftwarePattern.twinkle,
+      SoftwarePattern.comet,
+      SoftwarePattern.neon,
+      SoftwarePattern.pace,
+    ]));
   });
 
-  test('phone and lamp rhythms are grouped into categories', () {
-    final phone = phoneRhythmCategories.expand((group) => group.patterns).toSet();
-    expect(phone, SoftwarePattern.values.toSet());
-    expect(phoneRhythmCategories.map((group) => group.name), ['Flow', 'Pulse', 'Flash']);
+  test('pace walks more than three colors from one segment to the next', () {
+    expect(SoftwarePatternEngine.defaultPaceColors.length, greaterThan(3));
+    final engine = SoftwarePatternEngine(SoftwarePattern.pace);
+    expect(engine.next(const RgbColor(0, 0, 0)).hex, '#00FF00');
+    expect(engine.next(const RgbColor(0, 0, 0)).hex, '#FFFF00');
+    expect(engine.next(const RgbColor(0, 0, 0)).hex, '#FF7800');
+    expect(engine.next(const RgbColor(0, 0, 0)).hex, '#FF0000');
 
-    for (final family in ProtocolFamily.values) {
-      final modes = modesFor(family);
-      final grouped = groupedModesFor(family);
-      expect(
-        grouped.expand((group) => group.modes).map((mode) => mode.id).toSet(),
-        modes.map((mode) => mode.id).toSet(),
-      );
-      expect(grouped.every((group) => group.modes.isNotEmpty), isTrue);
-    }
+    final first = SoftwarePatternEngine(SoftwarePattern.pace).nextSegments(6);
+    expect(first.map((color) => color.hex), [
+      '#00FF00',
+      '#FFFF00',
+      '#FF7800',
+      '#FF0000',
+      '#B400FF',
+      '#283CFF',
+    ]);
+    final frame = LednetProtocol.segmentColors(first, brightness: 100, segments: 6);
+    expect(frame.sublist(15, 19), [0xA1, 0x3C, 0x64, 0x64]);
+    expect(frame.sublist(19, 23), [0xA1, 0x1E, 0x64, 0x64]);
     expect(
-      groupedModesFor(ProtocolFamily.lednet).map((group) => group.name),
-      ['Activity', 'Nature', 'Sky', 'Holiday', 'Mood'],
+      frame.sublist(23, 27),
+      LednetProtocol.color(255, 120, 0, brightness: 100, segments: 6).sublist(15, 19),
     );
+
+    final custom = SoftwarePatternEngine(SoftwarePattern.pace).nextSegments(
+      3,
+      paceColors: const [
+        RgbColor(0, 0, 255),
+        RgbColor(180, 0, 255),
+        RgbColor(255, 80, 160),
+      ],
+    );
+    expect(custom.map((color) => color.hex), ['#0000FF', '#B400FF', '#FF50A0']);
+  });
+
+  test('visible phone rhythms are grouped into calm and fun', () {
+    final phone = phoneRhythmCategories.expand((group) => group.patterns).toSet();
+    expect(phone, visiblePatterns.toSet());
+    expect(phoneRhythmCategories.map((group) => group.name), ['Calm', 'Fun']);
   });
 
   test('saved garland state survives a round trip', () {

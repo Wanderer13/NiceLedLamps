@@ -128,6 +128,29 @@ class _ScanPageState extends State<ScanPage> {
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             childrenPadding: const EdgeInsets.only(bottom: 8),
+            title: const Text('Add a Bluetooth lamp'),
+            children: [
+              if (registry.otherBluetooth.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    registry.scanning
+                        ? 'Searching nearby Bluetooth devices…'
+                        : 'No extra Bluetooth devices found',
+                  ),
+                )
+              else
+                for (final device in registry.otherBluetooth)
+                  _GarlandTile(
+                    lamp: device,
+                    registry: registry,
+                    onTap: registry.connecting ? null : () => _select(device),
+                  ),
+            ],
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 8),
             title: const Text('Add a Wi-Fi lamp'),
             children: [
               Row(

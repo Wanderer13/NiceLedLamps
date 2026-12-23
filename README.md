@@ -10,9 +10,10 @@ Phone app for Chinese LED lamps and garlands.
 - Keeps connected garlands while a phone notification is showing, even after you leave the app
 - Keeps those garlands saved if you leave the room or turn Bluetooth off, and reconnects them when the phone can reach them again
 - Restores the last light after a reconnect
-- Groups phone rhythms and the garland’s own rhythms by category
-- Keeps extra choices, such as brightness, speed, and exact RGB, under More
-- Shows the color controls only when the selected rhythm needs a color
+- Shows a short mode list, including Wave, Rush, Disco, Twinkle, Comet, Neon, and Pace
+- Keeps Brightness and Speed at the top of the controls
+- Shows the color controls only when the selected mode needs a color
+- Lets you add a Bluetooth lamp that the scan did not list as a garland
 - Keeps other Bluetooth devices and Wi-Fi network clients on a second tab
 - Can also find Magic Home Wi-Fi lamps on the same network, or connect one by IP
 
@@ -23,12 +24,12 @@ Install the Android APK on the phone, then:
 1. Turn the garlands on and enable Bluetooth on the phone.
 2. Open the app and allow Bluetooth.
 3. On the **Garlands** tab, wait for the list and tap a garland. A phone notification then keeps that garland if you leave the app. Allow notifications, and allow the battery prompt so the phone does not stop that hold. If you walk out of range or turn Bluetooth off, the garland keeps its last light and the app keeps it saved. The app reconnects and restores the light when Bluetooth is on and the garland is back in range. Disconnect is the way to release a garland. Force-stopping the app ends the live link. Opening the app again reconnects the saved garlands.
-4. Tap a rhythm. Phone rhythms and the garland’s own rhythms are grouped by category.
-5. Rainbow, candle, and the other phone rhythms that choose their own colors do not ask for a color. Choose a color when the rhythm uses one.
-6. Open **More** or **More options** for brightness, speed, exact RGB, and a Wi-Fi lamp IP.
+4. Set **Brightness** and **Speed**, then tap a mode. Wave stays. Rush, Disco, Twinkle, Comet, Neon, and Pace are the extra fun modes. Pace walks a list of colors along a LEDnet garland from one segment to the next. The default chase is green, yellow, orange, red, purple, and blue. Tap a color slot, then pick a new color. Add color and Remove color change how many colors the chase uses. On a lamp that accepts only one strip color, Pace cycles those colors on the whole garland.
+5. Rainbow, Wave, candle, and the other modes that choose their own colors do not ask for a color. Choose a color when the mode uses one. Purple is a color, not a lamp mode.
+6. If a Bluetooth lamp is missing from the garland list, open **Add a Bluetooth lamp** and tap the device. If a Wi-Fi lamp is missing, open **Add a Wi-Fi lamp**, enter its IP, and connect.
 7. Open the **Devices** tab to see other nearby Bluetooth devices and clients of the current Wi-Fi network, including computers that ignore ping.
 
-A Wi-Fi lamp must be on the same network as the phone. If discovery misses it, open **More**, enter its IP, and connect.
+A Wi-Fi lamp must be on the same network as the phone.
 
 A lamp usually accepts only one Bluetooth connection. Close the vendor app before connecting here.
 
@@ -49,3 +50,4 @@ The advertised name is only a hint. After a Bluetooth connection, the protocol i
 
 - [Build the APK](docs/build.md)
 - [Protocols](docs/protocols.md)
+- [Releases](releases/README.md)

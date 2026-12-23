@@ -12,6 +12,12 @@ enum SoftwarePattern {
   sparkle,
   heartbeat,
   chase,
+  rush,
+  disco,
+  twinkle,
+  comet,
+  neon,
+  pace,
 }
 
 class RhythmCategory {
@@ -21,21 +27,39 @@ class RhythmCategory {
   final List<SoftwarePattern> patterns;
 }
 
+const List<SoftwarePattern> visiblePatterns = [
+  SoftwarePattern.rainbow,
+  SoftwarePattern.fade,
+  SoftwarePattern.wave,
+  SoftwarePattern.breath,
+  SoftwarePattern.candle,
+  SoftwarePattern.strobe,
+  SoftwarePattern.sparkle,
+  SoftwarePattern.rush,
+  SoftwarePattern.disco,
+  SoftwarePattern.twinkle,
+  SoftwarePattern.comet,
+  SoftwarePattern.neon,
+  SoftwarePattern.pace,
+];
+
 const List<RhythmCategory> phoneRhythmCategories = [
-  RhythmCategory('Flow', [
+  RhythmCategory('Calm', [
     SoftwarePattern.rainbow,
     SoftwarePattern.fade,
     SoftwarePattern.wave,
-    SoftwarePattern.chase,
-  ]),
-  RhythmCategory('Pulse', [
     SoftwarePattern.breath,
-    SoftwarePattern.heartbeat,
     SoftwarePattern.candle,
   ]),
-  RhythmCategory('Flash', [
+  RhythmCategory('Fun', [
     SoftwarePattern.strobe,
     SoftwarePattern.sparkle,
+    SoftwarePattern.rush,
+    SoftwarePattern.disco,
+    SoftwarePattern.twinkle,
+    SoftwarePattern.comet,
+    SoftwarePattern.neon,
+    SoftwarePattern.pace,
   ]),
 ];
 
@@ -60,6 +84,18 @@ extension SoftwarePatternLabel on SoftwarePattern {
         return 'Heartbeat';
       case SoftwarePattern.chase:
         return 'Chase';
+      case SoftwarePattern.rush:
+        return 'Rush';
+      case SoftwarePattern.disco:
+        return 'Disco';
+      case SoftwarePattern.twinkle:
+        return 'Twinkle';
+      case SoftwarePattern.comet:
+        return 'Comet';
+      case SoftwarePattern.neon:
+        return 'Neon';
+      case SoftwarePattern.pace:
+        return 'Pace';
     }
   }
 
@@ -69,15 +105,23 @@ extension SoftwarePatternLabel on SoftwarePattern {
       case SoftwarePattern.strobe:
       case SoftwarePattern.sparkle:
       case SoftwarePattern.heartbeat:
+      case SoftwarePattern.twinkle:
+      case SoftwarePattern.pace:
         return true;
       case SoftwarePattern.rainbow:
       case SoftwarePattern.candle:
       case SoftwarePattern.fade:
       case SoftwarePattern.wave:
       case SoftwarePattern.chase:
+      case SoftwarePattern.rush:
+      case SoftwarePattern.disco:
+      case SoftwarePattern.comet:
+      case SoftwarePattern.neon:
         return false;
     }
   }
+
+  bool get usesSegments => this == SoftwarePattern.pace;
 }
 
 class SoftwarePatternEngine {
@@ -87,7 +131,42 @@ class SoftwarePatternEngine {
   final Random _random;
   int _tick = 0;
 
-  RgbColor next(RgbColor base) {
+  static const List<RgbColor> _discoColors = [
+    RgbColor(255, 0, 80),
+    RgbColor(255, 220, 0),
+    RgbColor(0, 220, 255),
+    RgbColor(180, 0, 255),
+    RgbColor(40, 60, 255),
+    RgbColor(0, 255, 90),
+  ];
+
+  static const List<RgbColor> _neonColors = [
+    RgbColor(255, 20, 147),
+    RgbColor(57, 255, 20),
+    RgbColor(0, 255, 255),
+    RgbColor(255, 255, 0),
+    RgbColor(255, 0, 255),
+    RgbColor(255, 80, 0),
+  ];
+
+  static const int minPaceColors = 2;
+  static const int maxPaceColors = 12;
+
+  static const List<RgbColor> defaultPaceColors = [
+    RgbColor(0, 255, 0),
+    RgbColor(255, 255, 0),
+    RgbColor(255, 120, 0),
+    RgbColor(255, 0, 0),
+    RgbColor(180, 0, 255),
+    RgbColor(40, 60, 255),
+  ];
+
+  static List<RgbColor> pacePalette(List<RgbColor>? colors) {
+    if (colors == null || colors.isEmpty) return defaultPaceColors;
+    return colors;
+  }
+
+  RgbColor next(RgbColor base, {List<RgbColor>? paceColors}) {
     _tick++;
     switch (pattern) {
       case SoftwarePattern.rainbow:
@@ -115,7 +194,38 @@ class SoftwarePatternEngine {
       case SoftwarePattern.chase:
         final shift = (_tick * 18) % 360;
         return _hsv(shift.toDouble(), 1, 1);
+      case SoftwarePattern.rush:
+        return _hsv((_tick * 18) % 360, 1, 1);
+      case SoftwarePattern.disco:
+        return _discoColors[(_tick ~/ 2) % _discoColors.length];
+      case SoftwarePattern.twinkle:
+        if (_random.nextInt(4) == 0) return base;
+        return base.scaled(6 + _random.nextInt(18));
+      case SoftwarePattern.comet:
+        final phase = _tick % 10;
+        final hue = ((_tick ~/ 10) * 48) % 360;
+        final value = phase == 0 ? 1.0 : (1.0 - phase / 11).clamp(0.08, 1.0);
+        return _hsv(hue.toDouble(), 1, value);
+      case SoftwarePattern.neon:
+        return _neonColors[(_tick ~/ 3) % _neonColors.length];
+      case SoftwarePattern.pace:
+        final palette = pacePalette(paceColors);
+        return palette[(_tick - 1) % palette.length];
     }
+  }
+
+  List<RgbColor> nextSegments(int count, {List<RgbColor>? paceColors}) {
+    if (pattern != SoftwarePattern.pace) {
+      final color = next(defaultPaceColors.first);
+      return List<RgbColor>.filled(count.clamp(1, 64), color);
+    }
+    _tick++;
+    final size = count.clamp(1, 64);
+    final palette = pacePalette(paceColors);
+    return [
+      for (var i = 0; i < size; i++)
+        palette[(i + _tick - 1) % palette.length],
+    ];
   }
 
   static RgbColor _hsv(double hue, double saturation, double value) {

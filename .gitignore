@@ -47,6 +47,7 @@ app.*.map.json
 # Local SDK paths and release packages
 **/local.properties
 *.apk
+!releases/*.apk
 *.aab
 *.keystore
 *.jks

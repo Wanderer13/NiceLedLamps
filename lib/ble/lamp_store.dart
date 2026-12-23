@@ -19,6 +19,7 @@ class SavedLamp {
     this.ip,
     this.modeId,
     this.pattern,
+    this.paceColors = SoftwarePatternEngine.defaultPaceColors,
   });
 
   final String id;
@@ -33,6 +34,7 @@ class SavedLamp {
   final bool powerOn;
   final int? modeId;
   final SoftwarePattern? pattern;
+  final List<RgbColor> paceColors;
 
   Map<String, Object?> toJson() {
     return {
@@ -48,6 +50,9 @@ class SavedLamp {
       'powerOn': powerOn,
       'modeId': modeId,
       'pattern': pattern?.name,
+      'paceColors': [
+        for (final color in paceColors) [color.r, color.g, color.b],
+      ],
     };
   }
 
@@ -76,6 +81,7 @@ class SavedLamp {
       powerOn: json['powerOn'] as bool? ?? true,
       modeId: (json['modeId'] as num?)?.toInt(),
       pattern: _enumByName(SoftwarePattern.values, json['pattern'] as String?),
+      paceColors: _paceColors(json['paceColors']),
     );
   }
 }
@@ -145,4 +151,25 @@ int _channel(List<dynamic> channels, int index, int fallback) {
   final value = channels[index];
   if (value is num) return value.toInt().clamp(0, 255);
   return fallback;
+}
+
+List<RgbColor> _paceColors(Object? raw) {
+  if (raw is! List || raw.isEmpty) {
+    return List<RgbColor>.from(SoftwarePatternEngine.defaultPaceColors);
+  }
+  final colors = <RgbColor>[];
+  for (final entry in raw) {
+    if (entry is! List) continue;
+    colors.add(
+      RgbColor(
+        _channel(entry, 0, 0),
+        _channel(entry, 1, 0),
+        _channel(entry, 2, 0),
+      ),
+    );
+  }
+  if (colors.isEmpty) {
+    return List<RgbColor>.from(SoftwarePatternEngine.defaultPaceColors);
+  }
+  return colors;
 }

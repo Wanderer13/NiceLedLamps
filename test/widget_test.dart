@@ -15,6 +15,7 @@ void main() {
     expect(find.text('Garlands'), findsOneWidget);
     expect(find.text('Devices'), findsOneWidget);
     expect(find.text('Choose a garland'), findsOneWidget);
+    expect(find.text('Add a Bluetooth lamp'), findsOneWidget);
     expect(find.text('Add a Wi-Fi lamp'), findsOneWidget);
     expect(find.text('Lamp address'), findsNothing);
     expect(find.text('Show all Bluetooth devices'), findsNothing);
@@ -102,7 +103,7 @@ void main() {
   });
 
   testWidgets('connected garlands show rhythm and color controls', (tester) async {
-    final registry = LampRegistry();
+    final registry = LampRegistry(store: MemoryLampStore());
     addTearDown(registry.dispose);
     registry.attachConnectedForTest(
       ConnectedLamp(
@@ -125,22 +126,23 @@ void main() {
       MaterialApp(home: ControlPage(registry: registry)),
     );
 
-    expect(find.text('Rhythms'), findsWidgets);
-    expect(find.text('Rhythm'), findsOneWidget);
+    expect(find.text('Modes'), findsWidgets);
+    expect(find.text('Mode'), findsOneWidget);
     expect(find.text('Solid'), findsOneWidget);
-    expect(find.text('Flow'), findsOneWidget);
-    expect(find.text('Pulse'), findsOneWidget);
-    expect(find.text('Flash'), findsOneWidget);
+    expect(find.text('Calm'), findsOneWidget);
+    expect(find.text('Fun'), findsOneWidget);
     expect(find.text('Steady'), findsOneWidget);
-    expect(find.text('Lamp rhythms'), findsOneWidget);
-    expect(find.text('Smooth'), findsOneWidget);
+    expect(find.text('Wave'), findsOneWidget);
+    expect(find.text('Rush'), findsOneWidget);
+    expect(find.text('Disco'), findsOneWidget);
+    expect(find.text('Pace'), findsOneWidget);
+    expect(find.text('Lamp rhythms'), findsNothing);
+    expect(find.text('More options'), findsNothing);
+    expect(find.text('Brightness 100%'), findsOneWidget);
+    expect(find.text('Speed 60%'), findsOneWidget);
     expect(find.text('Color'), findsOneWidget);
     expect(find.text('Red'), findsOneWidget);
-
-    await tester.ensureVisible(find.text('More options'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('More options'));
-    await tester.pumpAndSettle();
+    expect(find.text('Purple'), findsOneWidget);
     registry.clearTargets();
     await tester.pump();
     expect(registry.targets, isEmpty);
@@ -180,6 +182,28 @@ void main() {
     expect(registry.connected, hasLength(3));
 
     registry.startPattern(SoftwarePattern.rainbow);
+    await tester.pump();
+    expect(find.text('Color'), findsNothing);
+
+    registry.startPattern(SoftwarePattern.pace);
+    await tester.pump();
+    expect(find.text('Pace colors'), findsOneWidget);
+    expect(find.text('Color 1'), findsOneWidget);
+    expect(find.text('Color 4'), findsOneWidget);
+    expect(find.text('Add color'), findsOneWidget);
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Blue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Blue'));
+    await tester.pump();
+    expect(registry.activePattern, SoftwarePattern.pace);
+    expect(registry.paceColors.first.hex, '#283CFF');
+    await tester.ensureVisible(find.text('Add color'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Add color'));
+    await tester.pump();
+    expect(registry.paceColors.length, greaterThan(6));
+
+    await registry.applySolidColor();
     await tester.pump();
     expect(find.text('Color'), findsOneWidget);
 

@@ -1,8 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../ble/lamp_connection.dart';
 import '../ble/lamp_registry.dart';
-import '../patterns/builtin_modes.dart';
 import '../patterns/software_patterns.dart';
 import '../protocol/lamp_models.dart';
 import 'color_wheel.dart';
@@ -37,7 +35,7 @@ class _ControlPageState extends State<ControlPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Rhythms')),
+      appBar: AppBar(title: const Text('Modes')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [ControlPanel(registry: widget.registry)],
@@ -53,11 +51,9 @@ class ControlPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final lampCategories = _lampCategoriesForTargets(registry.targets);
     final showWhite = registry.targets.any((lamp) => lamp.supportsWhite);
-    final steady = registry.activePattern == null &&
-        registry.colorNeeded &&
-        registry.activeModeId == null;
+    final steady = registry.activePattern == null && registry.colorNeeded;
+    final showColor = registry.connected.isNotEmpty && registry.colorNeeded;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -84,8 +80,30 @@ class ControlPanel extends StatelessWidget {
             padding: EdgeInsets.only(bottom: 8),
             child: Text('No garland is selected'),
           ),
+        Text('Brightness ${registry.brightness}%'),
+        Slider(
+          value: registry.brightness.toDouble(),
+          max: 100,
+          onChanged: registry.targets.isEmpty
+              ? null
+              : (value) => registry.previewBrightness(value.round()),
+          onChangeEnd: registry.targets.isEmpty
+              ? null
+              : (value) => registry.applyBrightness(value.round()),
+        ),
+        Text('Speed ${registry.speed}%'),
+        Slider(
+          value: registry.speed.toDouble(),
+          max: 100,
+          onChanged: registry.targets.isEmpty
+              ? null
+              : (value) => registry.previewSpeed(value.round()),
+          onChangeEnd: registry.targets.isEmpty
+              ? null
+              : (value) => registry.applySpeed(value.round()),
+        ),
         const SizedBox(height: 8),
-        Text('Rhythm', style: Theme.of(context).textTheme.titleMedium),
+        Text('Mode', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
         _RhythmGroup(
           title: 'Solid',
@@ -119,28 +137,54 @@ class ControlPanel extends StatelessWidget {
                 ),
             ],
           ),
-        if (lampCategories.isNotEmpty) ...[
+        if (showColor) ...[
           const SizedBox(height: 8),
-          Text('Lamp rhythms', style: Theme.of(context).textTheme.titleMedium),
-          for (final category in lampCategories)
-            _RhythmGroup(
-              title: category.name,
+          Text(
+            registry.activePattern == SoftwarePattern.pace ? 'Pace colors' : 'Color',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          if (registry.activePattern == SoftwarePattern.pace) ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                for (final mode in category.modes)
-                  FilterChip(
-                    label: Text(mode.name),
-                    selected: registry.activeModeId == mode.id,
+                for (var i = 0; i < registry.paceColors.length; i++)
+                  ChoiceChip(
+                    label: Text('Color ${i + 1}'),
+                    selected: registry.paceSlot == i,
+                    avatar: CircleAvatar(
+                      backgroundColor: Color.fromARGB(
+                        255,
+                        registry.paceColors[i].r,
+                        registry.paceColors[i].g,
+                        registry.paceColors[i].b,
+                      ),
+                    ),
                     onSelected: registry.targets.isEmpty
                         ? null
-                        : (_) => registry.applyMode(mode.id),
+                        : (_) => registry.selectPaceSlot(i),
+                  ),
+                ActionChip(
+                  label: const Text('Add color'),
+                  onPressed: registry.targets.isEmpty ||
+                          registry.paceColors.length >=
+                              SoftwarePatternEngine.maxPaceColors
+                      ? null
+                      : () => registry.addPaceColor(),
+                ),
+                if (registry.paceColors.length >
+                    SoftwarePatternEngine.minPaceColors)
+                  ActionChip(
+                    label: const Text('Remove color'),
+                    onPressed: registry.targets.isEmpty
+                        ? null
+                        : () => registry.removePaceColor(),
                   ),
               ],
             ),
-        ],
-        if (registry.connected.isNotEmpty) ...[
-          const SizedBox(height: 20),
-          Text('Color', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
+            const SizedBox(height: 8),
+          ],
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -170,44 +214,17 @@ class ControlPanel extends StatelessWidget {
             onChangeEnd: (color) => registry.applyColor(color),
           ),
         ],
-        const SizedBox(height: 8),
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          title: const Text('More options'),
-          children: [
-            Text('Brightness ${registry.brightness}%'),
-            Slider(
-              value: registry.brightness.toDouble(),
-              max: 100,
-              onChanged: registry.targets.isEmpty
-                  ? null
-                  : (value) => registry.previewBrightness(value.round()),
-              onChangeEnd: registry.targets.isEmpty
-                  ? null
-                  : (value) => registry.applyBrightness(value.round()),
-            ),
-            Text('Speed ${registry.speed}%'),
-            Slider(
-              value: registry.speed.toDouble(),
-              max: 100,
-              onChanged: registry.targets.isEmpty
-                  ? null
-                  : (value) => registry.previewSpeed(value.round()),
-              onChangeEnd: registry.targets.isEmpty
-                  ? null
-                  : (value) => registry.applySpeed(value.round()),
-            ),
-            if (showWhite) ...[
-              const SizedBox(height: 8),
-              Text('White ${registry.white}'),
-              Slider(
-                value: registry.white.toDouble(),
-                max: 255,
-                onChanged: (value) => registry.applyWhite(value.round()),
-              ),
-            ],
-          ],
-        ),
+        if (showWhite) ...[
+          const SizedBox(height: 8),
+          Text('White ${registry.white}'),
+          Slider(
+            value: registry.white.toDouble(),
+            max: 255,
+            onChanged: registry.targets.isEmpty
+                ? null
+                : (value) => registry.applyWhite(value.round()),
+          ),
+        ],
         if (registry.lastError != null) ...[
           const SizedBox(height: 12),
           Text(
@@ -217,13 +234,6 @@ class ControlPanel extends StatelessWidget {
         ],
       ],
     );
-  }
-
-  List<ModeCategory> _lampCategoriesForTargets(List<ConnectedLamp> lamps) {
-    if (lamps.isEmpty) return const [];
-    final families = lamps.map((lamp) => lamp.family).toSet();
-    if (families.length != 1) return const [];
-    return groupedModesFor(families.first);
   }
 }
 
