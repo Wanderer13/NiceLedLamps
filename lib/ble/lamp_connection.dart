@@ -124,11 +124,12 @@ class ConnectedLamp {
     }
     powerOn = true;
     activeModeId = null;
+    final count = segmentCount.clamp(1, LednetProtocol.defaultSegments);
     await _writeBle(
       LednetProtocol.segmentColors(
         colors,
         brightness: brightness,
-        segments: segmentCount,
+        segments: count,
         seq: _nextLednetSeq(),
       ),
     );
@@ -318,6 +319,23 @@ class ConnectedLamp {
     await client.send(frame);
   }
 
+  Future<void> ensureLednetMtu() async {
+    if (family != ProtocolFamily.lednet) return;
+    final device = bleDevice;
+    if (device == null) return;
+    final needed = LednetProtocol.frameLengthForSegments(segmentCount) + 3;
+    if (device.mtuNow >= needed) return;
+    try {
+      await device.requestMtu(512);
+    } catch (_) {
+      try {
+        await device.requestMtu(185);
+      } catch (_) {
+        // Long writes still carry the segment frame at the default MTU.
+      }
+    }
+  }
+
   Future<void> _writeBle(Uint8List frame) async {
     final characteristic = writeCharacteristic;
     if (characteristic == null) throw StateError('Lamp is not connected');
@@ -325,12 +343,36 @@ class ConnectedLamp {
         ? ElkProtocol.prepareWrite(frame, name)
         : frame;
     await _pace();
+    final mtu = bleDevice?.mtuNow ?? 23;
+    final longWrite = family == ProtocolFamily.lednet &&
+        LednetProtocol.needsLongWrite(mtu, payload.length);
     // LEDnet accepts both write modes. A response makes failed commands visible.
-    final preferNoResponse = false;
     try {
-      await characteristic.write(payload, withoutResponse: preferNoResponse);
+      await characteristic.write(
+        payload,
+        withoutResponse: false,
+        allowLongWrite: longWrite,
+      );
     } catch (_) {
-      await characteristic.write(payload, withoutResponse: !preferNoResponse);
+      if (family == ProtocolFamily.lednet) {
+        await ensureLednetMtu();
+        final retryMtu = bleDevice?.mtuNow ?? 23;
+        final retryLong = LednetProtocol.needsLongWrite(retryMtu, payload.length);
+        try {
+          await characteristic.write(
+            payload,
+            withoutResponse: false,
+            allowLongWrite: retryLong,
+          );
+          return;
+        } catch (_) {
+          // Fall through to the opposite write type.
+        }
+      }
+      await characteristic.write(
+        payload,
+        withoutResponse: true,
+      );
     }
   }
 
@@ -354,14 +396,13 @@ class BleLampConnector {
       timeout: const Duration(seconds: 20),
       mtu: null,
     );
-    var mtu = device.mtuNow;
     try {
-      mtu = await device.requestMtu(512);
+      await device.requestMtu(512);
     } catch (_) {
       try {
-        mtu = await device.requestMtu(185);
+        await device.requestMtu(185);
       } catch (_) {
-        // Some controllers keep the default MTU and still accept short writes.
+        // Some controllers keep the default MTU and still accept long writes.
       }
     }
 
@@ -402,9 +443,10 @@ class BleLampConnector {
     )
       ..bleDevice = device
       ..writeCharacteristic = write
-      ..segmentCount = LednetProtocol.segmentsForMtu(mtu);
+      ..segmentCount = LednetProtocol.defaultSegments;
 
     if (family == ProtocolFamily.lednet) {
+      await lamp.ensureLednetMtu();
       lamp.notifyCharacteristic = _findCharacteristic(services, LednetProtocol.notifyUuid);
       final notify = lamp.notifyCharacteristic;
       if (notify != null) {

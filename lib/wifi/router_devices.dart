@@ -85,11 +85,11 @@ class RouterDeviceScanner {
 
     await _bindWifi();
     try {
-      for (final entry in await _sweepLan(info.phoneIp)) {
-        if (_sameSubnet(entry.ip, info.phoneIp)) remember(entry);
+      for (final entry in await _sweepLan(info)) {
+        if (_sameSubnet(entry.ip, info.phoneIp, info.prefixLength)) remember(entry);
       }
       for (final entry in await _readArp()) {
-        if (_sameSubnet(entry.ip, info.phoneIp)) remember(entry);
+        if (_sameSubnet(entry.ip, info.phoneIp, info.prefixLength)) remember(entry);
       }
 
       final clients = found.values.toList();
@@ -137,46 +137,99 @@ class RouterDeviceScanner {
     }
   }
 
-  Future<List<RouterClient>> _sweepLan(String phoneIp) async {
-    final parts = phoneIp.split('.');
+  Future<List<RouterClient>> _sweepLan(RouterNetworkInfo info) async {
+    final parts = info.phoneIp.split('.');
     if (parts.length != 4) return _readArp();
     final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
     try {
-      final raw = await _channel.invokeListMethod<dynamic>('sweepLan', {'prefix': prefix});
-      if (raw != null) {
-        return raw.map((item) {
-          final map = Map<String, dynamic>.from(item as Map);
-          return RouterClient(
-            ip: map['ip'] as String? ?? '',
-            mac: map['mac'] as String? ?? '',
-            name: map['name'] as String? ?? '',
-            role: 'device',
-          );
-        }).where((client) => client.ip.isNotEmpty).toList();
-      }
+      final raw = await _channel.invokeListMethod<dynamic>('sweepLan', {
+        'prefix': prefix,
+        'phoneIp': info.phoneIp,
+        'prefixLength': info.prefixLength,
+      });
+      final swept = [
+        if (raw != null)
+          for (final item in raw)
+            RouterClient(
+              ip: (item as Map)['ip'] as String? ?? '',
+              mac: item['mac'] as String? ?? '',
+              name: item['name'] as String? ?? '',
+              role: 'device',
+            ),
+      ].where((client) => client.ip.isNotEmpty).toList();
+      if (swept.isNotEmpty) return swept;
     } on PlatformException {
       // Fall back to the neighbor table without a fresh sweep.
     } on MissingPluginException {
       // Tests have no Android Wi-Fi channel.
     }
-    return _fallbackSweep(prefix, phoneIp);
+    final fallback = await _fallbackSweep(info);
+    if (fallback.isNotEmpty) return fallback;
+    return _readArp();
   }
 
-  Future<List<RouterClient>> _fallbackSweep(String prefix, String phoneIp) async {
-    final hosts = [
-      for (var host = 1; host <= 254; host++)
-        if ('$prefix.$host' != phoneIp) '$prefix.$host',
-    ];
+  Future<List<RouterClient>> _fallbackSweep(RouterNetworkInfo info) async {
+    final hosts = _hostsFor(info);
     const batchSize = 32;
     for (var i = 0; i < hosts.length; i += batchSize) {
       final batch = hosts.skip(i).take(batchSize);
       await Future.wait(batch.map(_touchHost));
     }
-    return _readArp();
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    final first = await _readArp();
+    await Future<void>.delayed(const Duration(milliseconds: 900));
+    final second = await _readArp();
+    final merged = <String, RouterClient>{};
+    for (final client in [...first, ...second]) {
+      merged[client.ip] = client;
+    }
+    return merged.values.toList();
+  }
+
+  List<String> _hostsFor(RouterNetworkInfo info) {
+    final phone = _ipValue(info.phoneIp);
+    if (phone == 0 && info.phoneIp != '0.0.0.0') {
+      final parts = info.phoneIp.split('.');
+      if (parts.length != 4) return const [];
+    }
+    final bits = info.prefixLength.clamp(16, 30);
+    final mask = bits == 0 ? 0 : (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF;
+    final network = phone & mask;
+    final broadcast = network | (~mask & 0xFFFFFFFF);
+    final hostCount = broadcast - network - 1;
+    if (hostCount > 0 && hostCount <= 1024) {
+      return [
+        for (var value = network + 1; value < broadcast; value++)
+          if (_ipFromValue(value) != info.phoneIp) _ipFromValue(value),
+      ];
+    }
+    final parts = info.phoneIp.split('.');
+    if (parts.length != 4) return const [];
+    final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
+    return [
+      for (var host = 1; host <= 254; host++)
+        if ('$prefix.$host' != info.phoneIp) '$prefix.$host',
+    ];
+  }
+
+  String _ipFromValue(int value) {
+    return [
+      (value >> 24) & 0xFF,
+      (value >> 16) & 0xFF,
+      (value >> 8) & 0xFF,
+      value & 0xFF,
+    ].join('.');
   }
 
   Future<void> _touchHost(String ip) async {
-    await _tcpOpen(ip, 445) || await _tcpOpen(ip, 80) || await _ping(ip);
+    await _tcpOpen(ip, 445) ||
+        await _tcpOpen(ip, 139) ||
+        await _tcpOpen(ip, 135) ||
+        await _tcpOpen(ip, 3389) ||
+        await _tcpOpen(ip, 22) ||
+        await _tcpOpen(ip, 80) ||
+        await _tcpOpen(ip, 443) ||
+        await _ping(ip);
   }
 
   Future<void> _ensureWifiPermission() async {
@@ -254,13 +307,14 @@ class RouterDeviceScanner {
     }
   }
 
-  bool _sameSubnet(String ip, String phoneIp) {
-    final left = ip.split('.');
-    final right = phoneIp.split('.');
-    if (left.length != 4 || right.length != 4) return false;
-    final host = int.tryParse(left[3]);
-    if (host == null || host < 1 || host > 254) return false;
-    return left[0] == right[0] && left[1] == right[1] && left[2] == right[2];
+  bool _sameSubnet(String ip, String phoneIp, [int prefixLength = 24]) {
+    final left = _ipValue(ip);
+    final right = _ipValue(phoneIp);
+    if (left == 0 && ip != '0.0.0.0') return false;
+    final bits = prefixLength.clamp(0, 32);
+    if (bits == 0) return true;
+    final mask = bits == 32 ? 0xFFFFFFFF : ((0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF);
+    return (left & mask) == (right & mask);
   }
 
   Future<bool> _ping(String ip) async {

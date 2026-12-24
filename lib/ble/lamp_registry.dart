@@ -61,6 +61,7 @@ class LampRegistry extends ChangeNotifier {
   bool connecting = false;
   bool showAllBle = false;
   bool bluetoothOff = false;
+  bool showStatusIcon = true;
   String status = 'Ready to search';
   String? lastError;
   String? activeId;
@@ -69,6 +70,9 @@ class LampRegistry extends ChangeNotifier {
   Timer? _colorTimer;
   Timer? _scanUiTimer;
   Timer? _retryTimer;
+  Timer? _paceTimer;
+  int _paceTick = 0;
+  bool _paceBusy = false;
   final Map<String, _LampSession> _sessions = {};
   Future<void> _writeChain = Future<void>.value();
   StreamSubscription<BluetoothAdapterState>? _adapterSub;
@@ -157,6 +161,44 @@ class LampRegistry extends ChangeNotifier {
   }
   int? get activeModeId => activeLamp?.activeModeId;
 
+  bool get paceChaseActive =>
+      _connected.keys.any(_lampHasPace) ||
+      _heldPatterns.values.any((pattern) => pattern == SoftwarePattern.pace);
+
+  String get paceLineHint {
+    final lamp = activeLamp;
+    if (lamp == null) return 'Pace walks the chosen colors along a line.';
+    if (lamp.family == ProtocolFamily.lednet) {
+      return 'Pace paints a moving color line along this garland.';
+    }
+    if (_connected.length > 1) {
+      return 'Pace paints a moving color line across the connected garlands.';
+    }
+    return 'Pace cycles the chosen colors on this garland.';
+  }
+
+  bool _lampHasPace(String id) =>
+      _sessions[id]?.pattern == SoftwarePattern.pace ||
+      _heldPatterns[id] == SoftwarePattern.pace;
+
+  Future<void> handleAppResumed() async {
+    for (final lamp in _connected.values) {
+      final pattern = _heldPatterns[lamp.id] ?? _sessions[lamp.id]?.pattern;
+      if (pattern == null || !lamp.reachable) continue;
+      if (pattern == SoftwarePattern.pace) {
+        if (_paceTimer == null) _startPaceChase();
+        continue;
+      }
+      if (_sessions[lamp.id]?.timer == null) {
+        _startPatternFor(lamp.id, pattern);
+      }
+    }
+    if (_waiting.isNotEmpty) {
+      await retryHeld();
+    }
+    notifyListeners();
+  }
+
   Future<void> startAutoSearch() async {
     _adapterSub ??= FlutterBluePlus.adapterState.listen((state) {
       if (state == BluetoothAdapterState.off) {
@@ -173,6 +215,8 @@ class LampRegistry extends ChangeNotifier {
       return;
     }
     _autoSearchStarted = true;
+    await LampKeepAlive.load();
+    showStatusIcon = LampKeepAlive.showStatusIcon;
     await _loadRemembered();
     _holdRememberedPlaceholders();
     _syncKeepAlive();
@@ -323,7 +367,11 @@ class LampRegistry extends ChangeNotifier {
             _watchConnection(connected);
             selectLamp(connected.id);
             await _rememberConnected(connected);
-            if (saved != null) await _applySavedState(saved);
+            if (saved != null) {
+              await _applySavedState(saved);
+            } else if (paceChaseActive) {
+              _startPaceChase();
+            }
             _rememberOrder(lamp.id);
             _visible[lamp.id] = VisibleLamp(
               id: lamp.id,
@@ -419,7 +467,11 @@ class LampRegistry extends ChangeNotifier {
     _connected[ip] = lamp;
     selectLamp(ip);
     await _rememberConnected(lamp);
-    if (saved != null) await _applySavedState(saved);
+    if (saved != null) {
+      await _applySavedState(saved);
+    } else if (paceChaseActive) {
+      _startPaceChase();
+    }
     _rememberOrder(ip);
     _visible[ip] = VisibleLamp(
       id: ip,
@@ -505,12 +557,17 @@ class LampRegistry extends ChangeNotifier {
       }
       final previous = _connected[id];
       restored.color = previous?.color ?? restored.color;
+      restored.paceColors = List<RgbColor>.from(
+        previous?.paceColors ?? restored.paceColors,
+      );
+      restored.paceSlot = previous?.paceSlot ?? restored.paceSlot;
       restored.brightness = previous?.brightness ?? restored.brightness;
       restored.powerOn = previous?.powerOn ?? restored.powerOn;
       restored.white = previous?.white ?? restored.white;
       restored.speed = previous?.speed ?? restored.speed;
       restored.activeModeId = previous?.activeModeId;
       restored.colorNeeded = previous?.colorNeeded ?? restored.colorNeeded;
+      restored.segmentCount = previous?.segmentCount ?? restored.segmentCount;
       restored.reachable = true;
       _waiting.remove(id);
       _connected[id] = restored;
@@ -530,6 +587,13 @@ class LampRegistry extends ChangeNotifier {
 
   void setShowAllBle(bool value) {
     showAllBle = value;
+    notifyListeners();
+  }
+
+  Future<void> setShowStatusIcon(bool value) async {
+    showStatusIcon = value;
+    await LampKeepAlive.setShowStatusIcon(value);
+    _syncKeepAlive();
     notifyListeners();
   }
 
@@ -601,6 +665,7 @@ class LampRegistry extends ChangeNotifier {
     if (lamp.paceColors.length >= SoftwarePatternEngine.maxPaceColors) return;
     lamp.paceColors.add(color ?? colorForPaceAdd(lamp));
     lamp.paceSlot = lamp.paceColors.length - 1;
+    _syncPacePalette(lamp);
     notifyListeners();
     await _persistRemembered();
   }
@@ -612,8 +677,18 @@ class LampRegistry extends ChangeNotifier {
     final slot = lamp.paceSlot.clamp(0, lamp.paceColors.length - 1);
     lamp.paceColors.removeAt(slot);
     lamp.paceSlot = slot.clamp(0, lamp.paceColors.length - 1);
+    _syncPacePalette(lamp);
     notifyListeners();
     await _persistRemembered();
+  }
+
+  void _syncPacePalette(ConnectedLamp source) {
+    if (!paceChaseActive) return;
+    for (final lamp in _connected.values) {
+      if (identical(lamp, source)) continue;
+      lamp.paceColors = List<RgbColor>.from(source.paceColors);
+      lamp.paceSlot = source.paceSlot.clamp(0, lamp.paceColors.length - 1);
+    }
   }
 
   RgbColor colorForPaceAdd(ConnectedLamp lamp) {
@@ -639,6 +714,7 @@ class LampRegistry extends ChangeNotifier {
       lamp.colorNeeded = true;
       lamp.white = 0;
       lamp.powerOn = true;
+      _syncPacePalette(lamp);
       notifyListeners();
       await _persistRemembered();
       return;
@@ -691,7 +767,12 @@ class LampRegistry extends ChangeNotifier {
     lamp.brightness = value.clamp(0, 100);
     notifyListeners();
     if (lamp.reachable) {
-      await _serialize(() => lamp.setBrightness(lamp.brightness));
+      await _serialize(() async {
+        if (_lampHasPace(lamp.id) && lamp.family == ProtocolFamily.lednet) {
+          return;
+        }
+        await lamp.setBrightness(lamp.brightness);
+      });
     }
     await _persistRemembered();
   }
@@ -738,8 +819,15 @@ class LampRegistry extends ChangeNotifier {
     if (lamp == null) return;
     lamp.speed = value.clamp(0, 100);
     notifyListeners();
-    final id = activeId;
-    if (id != null) _restartPatternTimer(id);
+    if (paceChaseActive) {
+      for (final other in _connected.values) {
+        other.speed = lamp.speed;
+      }
+      _restartPaceTimer();
+    } else {
+      final id = activeId;
+      if (id != null) _restartPatternTimer(id);
+    }
     if (lamp.reachable) {
       await lamp.setSpeed(lamp.speed);
     }
@@ -749,6 +837,13 @@ class LampRegistry extends ChangeNotifier {
   void startPattern(SoftwarePattern pattern) {
     final id = activeId;
     if (id == null) return;
+    if (pattern == SoftwarePattern.pace) {
+      _startPaceChase();
+      notifyListeners();
+      unawaited(_persistRemembered());
+      return;
+    }
+    _stopPaceChase();
     stopPattern();
     _startPatternFor(id, pattern);
     notifyListeners();
@@ -758,6 +853,10 @@ class LampRegistry extends ChangeNotifier {
   void _startPatternFor(String id, SoftwarePattern pattern) {
     final lamp = _connected[id];
     if (lamp == null) return;
+    if (pattern == SoftwarePattern.pace) {
+      _startPaceChase();
+      return;
+    }
     _stopSession(id);
     lamp.colorNeeded = pattern.needsColor;
     lamp.powerOn = true;
@@ -773,6 +872,56 @@ class LampRegistry extends ChangeNotifier {
     session.timer = Timer.periodic(_patternInterval(lamp.speed, pattern), (_) {
       unawaited(_tickPattern(id));
     });
+  }
+
+  void _startPaceChase() {
+    final source = activeLamp;
+    if (source == null) return;
+    _stopPaceChase(keepHeld: false);
+    for (final lamp in _connected.values) {
+      _stopSession(lamp.id);
+      lamp.paceColors = List<RgbColor>.from(source.paceColors);
+      lamp.paceSlot = source.paceSlot.clamp(0, lamp.paceColors.length - 1);
+      lamp.speed = source.speed;
+      lamp.colorNeeded = true;
+      lamp.powerOn = true;
+      lamp.activeModeId = null;
+      if (!lamp.reachable) {
+        _heldPatterns[lamp.id] = SoftwarePattern.pace;
+        continue;
+      }
+      _heldPatterns.remove(lamp.id);
+      final session = _session(lamp.id);
+      session.pattern = SoftwarePattern.pace;
+      session.engine = SoftwarePatternEngine(SoftwarePattern.pace);
+    }
+    _paceTick = 0;
+    _restartPaceTimer();
+    unawaited(_tickPaceChase());
+  }
+
+  void _restartPaceTimer() {
+    _paceTimer?.cancel();
+    _paceTimer = null;
+    if (!paceChaseActive) return;
+    final speed = activeLamp?.speed ?? 60;
+    _paceTimer = Timer.periodic(_patternInterval(speed, SoftwarePattern.pace), (_) {
+      unawaited(_tickPaceChase());
+    });
+  }
+
+  void _stopPaceChase({bool keepHeld = false}) {
+    _paceTimer?.cancel();
+    _paceTimer = null;
+    _paceBusy = false;
+    for (final id in _connected.keys.toList()) {
+      if (_sessions[id]?.pattern == SoftwarePattern.pace) {
+        _stopSession(id);
+      }
+      if (!keepHeld && _heldPatterns[id] == SoftwarePattern.pace) {
+        _heldPatterns.remove(id);
+      }
+    }
   }
 
   Duration _patternInterval(int speed, [SoftwarePattern? pattern]) {
@@ -795,6 +944,12 @@ class LampRegistry extends ChangeNotifier {
 
   void stopPattern() {
     final id = activeId;
+    if (paceChaseActive) {
+      _stopPaceChase();
+      notifyListeners();
+      unawaited(_persistRemembered());
+      return;
+    }
     if (id == null) return;
     final hadPattern = _sessions[id]?.pattern != null || _heldPatterns.containsKey(id);
     _stopSession(id);
@@ -823,6 +978,7 @@ class LampRegistry extends ChangeNotifier {
     if (session == null || lamp == null || !lamp.reachable || session.busy || session.engine == null) {
       return;
     }
+    if (session.pattern == SoftwarePattern.pace) return;
     final epoch = session.epoch;
     final engine = session.engine;
     session.busy = true;
@@ -831,21 +987,66 @@ class LampRegistry extends ChangeNotifier {
         if (session.epoch != epoch || engine == null || session.engine != engine) {
           return;
         }
-        if (session.pattern?.usesSegments == true &&
-            lamp.family == ProtocolFamily.lednet) {
-          await lamp.setSegmentColors(
-            engine.nextSegments(lamp.segmentCount, paceColors: lamp.paceColors),
-          );
-        } else {
-          final next = engine.next(lamp.color, paceColors: lamp.paceColors);
-          await lamp.setColor(next, ensurePower: false, remember: false);
-        }
+        final next = engine.next(lamp.color, paceColors: lamp.paceColors);
+        await lamp.setColor(next, ensurePower: false, remember: false);
       });
     } catch (error) {
       lastError = '${lamp.name}: $error';
       notifyListeners();
     } finally {
       session.busy = false;
+    }
+  }
+
+  Future<void> _tickPaceChase() async {
+    if (!paceChaseActive || _paceBusy) return;
+    _paceBusy = true;
+    final tick = _paceTick;
+    _paceTick++;
+    try {
+      await _serialize(() async {
+        final lamps = _connected.values.toList();
+        final lineChase = lamps.length > 1;
+        for (var index = 0; index < lamps.length; index++) {
+          final lamp = lamps[index];
+          if (!_lampHasPace(lamp.id) || !lamp.reachable) continue;
+          try {
+            if (lamp.family == ProtocolFamily.lednet) {
+              await lamp.ensureLednetMtu();
+              await lamp.setSegmentColors(
+                SoftwarePatternEngine.paceSegments(
+                  lamp.segmentCount,
+                  paceColors: lamp.paceColors,
+                  tick: tick,
+                ),
+              );
+            } else if (lineChase) {
+              await lamp.setColor(
+                SoftwarePatternEngine.paceLampColor(
+                  paceColors: lamp.paceColors,
+                  lampIndex: index,
+                  tick: tick,
+                ),
+                ensurePower: false,
+                remember: false,
+              );
+            } else {
+              await lamp.setColor(
+                SoftwarePatternEngine.paceCycleColor(
+                  paceColors: lamp.paceColors,
+                  tick: tick,
+                ),
+                ensurePower: false,
+                remember: false,
+              );
+            }
+          } catch (error) {
+            lastError = '${lamp.name}: $error';
+          }
+        }
+      });
+    } finally {
+      _paceBusy = false;
     }
   }
 
@@ -1026,10 +1227,12 @@ class LampRegistry extends ChangeNotifier {
     lamp.white = saved.white;
     lamp.speed = saved.speed;
     lamp.powerOn = saved.powerOn;
-    lamp.activeModeId = null;
+    lamp.activeModeId = saved.modeId;
     if (saved.pattern != null) {
       lamp.colorNeeded = saved.pattern!.needsColor;
       _heldPatterns[saved.id] = saved.pattern!;
+    } else if (saved.modeId != null) {
+      lamp.colorNeeded = false;
     } else {
       lamp.colorNeeded = true;
     }
@@ -1197,6 +1400,12 @@ class LampRegistry extends ChangeNotifier {
       } else if (saved.pattern != null) {
         lamp.colorNeeded = saved.pattern!.needsColor;
         _startPatternFor(saved.id, saved.pattern!);
+      } else if (saved.modeId != null) {
+        lamp.colorNeeded = false;
+        lamp.activeModeId = saved.modeId;
+        await lamp.setSpeed(saved.speed);
+        await lamp.setBrightness(saved.brightness);
+        await lamp.setMode(saved.modeId!);
       } else if (saved.white > 0 && lamp.supportsWhite) {
         lamp.colorNeeded = true;
         await lamp.setWhite(saved.white);
@@ -1242,6 +1451,7 @@ class LampRegistry extends ChangeNotifier {
     _colorTimer?.cancel();
     _scanUiTimer?.cancel();
     _retryTimer?.cancel();
+    _paceTimer?.cancel();
     _adapterSub?.cancel();
     for (final link in _links.values) {
       unawaited(link.cancel());

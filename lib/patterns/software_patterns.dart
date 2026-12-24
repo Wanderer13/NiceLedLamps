@@ -166,6 +166,35 @@ class SoftwarePatternEngine {
     return colors;
   }
 
+  static List<RgbColor> paceSegments(
+    int count, {
+    List<RgbColor>? paceColors,
+    int tick = 0,
+  }) {
+    final size = count.clamp(1, 64);
+    final palette = pacePalette(paceColors);
+    return [
+      for (var i = 0; i < size; i++) palette[(i + tick) % palette.length],
+    ];
+  }
+
+  static RgbColor paceLampColor({
+    required List<RgbColor>? paceColors,
+    required int lampIndex,
+    required int tick,
+  }) {
+    final palette = pacePalette(paceColors);
+    return palette[(lampIndex + tick) % palette.length];
+  }
+
+  static RgbColor paceCycleColor({
+    List<RgbColor>? paceColors,
+    required int tick,
+  }) {
+    final palette = pacePalette(paceColors);
+    return palette[tick % palette.length];
+  }
+
   RgbColor next(RgbColor base, {List<RgbColor>? paceColors}) {
     _tick++;
     switch (pattern) {
@@ -209,8 +238,7 @@ class SoftwarePatternEngine {
       case SoftwarePattern.neon:
         return _neonColors[(_tick ~/ 3) % _neonColors.length];
       case SoftwarePattern.pace:
-        final palette = pacePalette(paceColors);
-        return palette[(_tick - 1) % palette.length];
+        return paceCycleColor(paceColors: paceColors, tick: _tick - 1);
     }
   }
 
@@ -220,12 +248,7 @@ class SoftwarePatternEngine {
       return List<RgbColor>.filled(count.clamp(1, 64), color);
     }
     _tick++;
-    final size = count.clamp(1, 64);
-    final palette = pacePalette(paceColors);
-    return [
-      for (var i = 0; i < size; i++)
-        palette[(i + _tick - 1) % palette.length],
-    ];
+    return paceSegments(count, paceColors: paceColors, tick: _tick - 1);
   }
 
   static RgbColor _hsv(double hue, double saturation, double value) {

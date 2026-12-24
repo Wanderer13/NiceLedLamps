@@ -24,7 +24,6 @@ class _ControlPageState extends State<ControlPage> {
   @override
   void dispose() {
     widget.registry.removeListener(_onChange);
-    widget.registry.stopPattern();
     super.dispose();
   }
 
@@ -137,6 +136,13 @@ class ControlPanel extends StatelessWidget {
                 ),
             ],
           ),
+        if (registry.activePattern == SoftwarePattern.pace) ...[
+          Text(
+            registry.paceLineHint,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+        ],
         if (showColor) ...[
           const SizedBox(height: 8),
           Text(

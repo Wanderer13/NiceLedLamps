@@ -19,10 +19,12 @@ class LampKeepAliveService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            isRunning = false
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
+        isRunning = true
         val count = intent?.getIntExtra(EXTRA_COUNT, 1) ?: 1
         startInForeground(count.coerceAtLeast(1))
         acquireWakeLock()
@@ -30,6 +32,7 @@ class LampKeepAliveService : Service() {
     }
 
     override fun onDestroy() {
+        isRunning = false
         releaseWakeLock()
         super.onDestroy()
     }
@@ -76,7 +79,7 @@ class LampKeepAliveService : Service() {
         val channel = NotificationChannel(
             CHANNEL_ID,
             "Garland connection",
-            NotificationManager.IMPORTANCE_LOW,
+            NotificationManager.IMPORTANCE_MIN,
         ).apply {
             description = "Shown while the phone stays connected to garlands"
             setShowBadge(false)
@@ -102,6 +105,8 @@ class LampKeepAliveService : Service() {
     companion object {
         const val CHANNEL_ID = "garland_connection"
         const val NOTIFICATION_ID = 41
+        @Volatile
+        var isRunning: Boolean = false
         const val ACTION_START = "com.niceledlamps.KEEP_ALIVE_START"
         const val ACTION_STOP = "com.niceledlamps.KEEP_ALIVE_STOP"
         const val EXTRA_COUNT = "count"

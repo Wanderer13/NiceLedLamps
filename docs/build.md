@@ -38,13 +38,13 @@ flutter build apk --release
 
 Flutter writes the APK to `build/app/outputs/flutter-apk/app-release.apk`.
 
-Published packages live in `releases/`. The current package is `releases/nice-led-lamps-1.1.0.apk`.
+Published packages live in `releases/`. The current package is `releases/nice-led-lamps-1.2.0.apk`.
 
 The release build is currently signed with the debug key, which is enough to install it on your own phone.
 
-While garlands are kept, the app shows a foreground notification. Leaving the app does not release them. If the phone leaves the room or Bluetooth is turned off, the live link drops, the garland keeps its last light, and the app reconnects when it can reach the garland again. Force-stop ends the live link. The next launch reconnects the saved garlands.
+While **Show status icon** is on, the app shows a foreground notification and keeps Pace and the other phone rhythms running after you leave the app. Turn that switch off to hide the status-bar lamp; the live chase may then pause until the app is opened again. If the phone leaves the room or Bluetooth is turned off, the live link drops, the garland keeps its last light, and the app reconnects and restores the saved mode when it can reach the garland again. Force-stop ends the live link. The next launch reconnects the saved garlands.
 
-The Android application id is `com.niceledlamps`. The target SDK is 31. The app version is 1.1.0.
+The Android application id is `com.niceledlamps`. The target SDK is 31. The app version is 1.2.0.
 
 ## Install on a phone
 
@@ -52,7 +52,7 @@ Enable USB debugging and connect the phone.
 
 ```powershell
 adb devices
-adb install -r releases/nice-led-lamps-1.1.0.apk
+adb install -r releases/nice-led-lamps-1.2.0.apk
 ```
 
 You can also copy the APK to the phone and open it, after allowing installs from that source. After it is installed, the app runs on the phone by itself and does not need USB or the computer.
@@ -61,6 +61,6 @@ You can also copy the APK to the phone and open it, after allowing installs from
 
 On first launch the app asks for Bluetooth. Allow that prompt, then allow location or nearby-device prompts if the phone shows them. On Android 11 and older, BLE scanning also needs location.
 
-The GitHub repository contains the source and the APK in `releases/`. Build the APK, or copy `releases/nice-led-lamps-1.1.0.apk` onto the phone and install it.
+The GitHub repository contains the source and the APK in `releases/`. Build the APK, or copy `releases/nice-led-lamps-1.2.0.apk` onto the phone and install it.
 
 Wi-Fi lamps and the network device list need the phone to be on the same Wi-Fi network. The lamps do not need internet access.

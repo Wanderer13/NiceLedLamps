@@ -8,8 +8,9 @@ Phone app for Chinese LED lamps and garlands.
 - Lets you tap a garland, then tap a rhythm
 - Connects several lamps at once, up to 6 Bluetooth connections
 - Keeps connected garlands while a phone notification is showing, even after you leave the app
+- Lets you hide that status-bar lamp; leaving the app may then pause a live chase until you open the app again
 - Keeps those garlands saved if you leave the room or turn Bluetooth off, and reconnects them when the phone can reach them again
-- Restores the last light after a reconnect
+- Restores the last light, mode, Pace colors, brightness, and speed after a reconnect
 - Shows a short mode list, including Wave, Rush, Disco, Twinkle, Comet, Neon, and Pace
 - Keeps Brightness and Speed at the top of the controls
 - Shows the color controls only when the selected mode needs a color
@@ -23,8 +24,8 @@ Install the Android APK on the phone, then:
 
 1. Turn the garlands on and enable Bluetooth on the phone.
 2. Open the app and allow Bluetooth.
-3. On the **Garlands** tab, wait for the list and tap a garland. A phone notification then keeps that garland if you leave the app. Allow notifications, and allow the battery prompt so the phone does not stop that hold. If you walk out of range or turn Bluetooth off, the garland keeps its last light and the app keeps it saved. The app reconnects and restores the light when Bluetooth is on and the garland is back in range. Disconnect is the way to release a garland. Force-stopping the app ends the live link. Opening the app again reconnects the saved garlands.
-4. Set **Brightness** and **Speed**, then tap a mode. Wave stays. Rush, Disco, Twinkle, Comet, Neon, and Pace are the extra fun modes. Pace walks a list of colors along a LEDnet garland from one segment to the next. The default chase is green, yellow, orange, red, purple, and blue. Tap a color slot, then pick a new color. Add color and Remove color change how many colors the chase uses. On a lamp that accepts only one strip color, Pace cycles those colors on the whole garland.
+3. On the **Garlands** tab, wait for the list and tap a garland. A phone notification then keeps that garland if you leave the app. Allow notifications, and allow the battery prompt so the phone does not stop that hold. Turn **Show status icon** off if you want the status-bar lamp hidden; Android then lets the live chase pause until you open the app again. If you walk out of range or turn Bluetooth off, the garland keeps its last light and the app keeps it saved. The app reconnects and restores the light, mode, Pace colors, brightness, and speed when Bluetooth is on and the garland is back in range. Disconnect is the way to release a garland. Force-stopping the app ends the live link. Opening the app again reconnects the saved garlands.
+4. Set **Brightness** and **Speed**, then tap a mode. Wave stays. Rush, Disco, Twinkle, Comet, Neon, and Pace are the extra fun modes. Pace walks a list of colors along a line. On a LEDnet / IOTBT garland the colors sit on neighboring segments and shift on each tick, the same kind of chase as the USB button. The default chase is green, yellow, orange, red, purple, and blue. Tap a color slot, then pick a new color. Add color and Remove color change how many colors the chase uses. If several single-color lamps are connected, Pace paints that line across those lamps. One single-color lamp cycles the chosen colors on the whole garland.
 5. Rainbow, Wave, candle, and the other modes that choose their own colors do not ask for a color. Choose a color when the mode uses one. Purple is a color, not a lamp mode.
 6. If a Bluetooth lamp is missing from the garland list, open **Add a Bluetooth lamp** and tap the device. If a Wi-Fi lamp is missing, open **Add a Wi-Fi lamp**, enter its IP, and connect.
 7. Open the **Devices** tab to see other nearby Bluetooth devices and clients of the current Wi-Fi network, including computers that ignore ping.

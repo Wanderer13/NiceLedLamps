@@ -142,11 +142,21 @@ class LednetProtocol {
     return wrap(payload, seq: seq);
   }
 
+  static int frameLengthForSegments(int segments) {
+    final count = segments.clamp(1, defaultSegments);
+    return 8 + 7 + (count * 4);
+  }
+
+  static bool needsLongWrite(int mtu, int frameLength) {
+    final payloadLimit = max(20, mtu - 3);
+    return frameLength > payloadLimit;
+  }
+
+  /// Keep the full segment line even when the ATT MTU is still the default 23.
+  /// Long writes carry the 95-byte color frame until a larger MTU is negotiated.
   static int segmentsForMtu(int mtu) {
-    final writeLimit = max(20, mtu - 3);
-    final payloadLimit = writeLimit - 8;
-    final count = ((payloadLimit - 7) / 4).floor();
-    return count.clamp(1, defaultSegments);
+    if (mtu <= 0) return defaultSegments;
+    return defaultSegments;
   }
 
   static ({int hi, int lo}) packHueSaturation(int hue, int saturation) {

@@ -169,8 +169,11 @@ void main() {
     expect(purple.sublist(15, 19), [0xA1, 0x8D, 0x64, 0x64]);
     expect(LednetProtocol.color(0, 0, 255, seq: 4)[1], 4);
     expect(LednetProtocol.power(true, seq: 3)[1], 3);
-    expect(LednetProtocol.segmentsForMtu(23), 1);
+    expect(LednetProtocol.segmentsForMtu(23), 20);
     expect(LednetProtocol.segmentsForMtu(185), 20);
+    expect(LednetProtocol.frameLengthForSegments(20), 95);
+    expect(LednetProtocol.needsLongWrite(23, 95), isTrue);
+    expect(LednetProtocol.needsLongWrite(185, 95), isFalse);
     expect(lednetModes, hasLength(46));
   });
 
@@ -243,6 +246,40 @@ void main() {
       ],
     );
     expect(custom.map((color) => color.hex), ['#0000FF', '#B400FF', '#FF50A0']);
+
+    final line = SoftwarePatternEngine.paceSegments(
+      3,
+      paceColors: const [
+        RgbColor(0, 255, 0),
+        RgbColor(0, 0, 255),
+        RgbColor(255, 0, 0),
+      ],
+    );
+    expect(line.map((color) => color.hex), ['#00FF00', '#0000FF', '#FF0000']);
+    final shifted = SoftwarePatternEngine.paceSegments(
+      3,
+      paceColors: const [
+        RgbColor(0, 255, 0),
+        RgbColor(0, 0, 255),
+        RgbColor(255, 0, 0),
+      ],
+      tick: 1,
+    );
+    expect(shifted.map((color) => color.hex), ['#0000FF', '#FF0000', '#00FF00']);
+    expect(
+      SoftwarePatternEngine.paceLampColor(
+        paceColors: const [
+          RgbColor(0, 255, 0),
+          RgbColor(0, 0, 255),
+          RgbColor(255, 0, 0),
+        ],
+        lampIndex: 1,
+        tick: 1,
+      ).hex,
+      '#FF0000',
+    );
+    final mtuFrame = LednetProtocol.segmentColors(line, brightness: 100, segments: 20);
+    expect(mtuFrame.length, 95);
   });
 
   test('visible phone rhythms are grouped into calm and fun', () {

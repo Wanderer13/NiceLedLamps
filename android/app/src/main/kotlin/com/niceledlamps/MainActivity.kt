@@ -42,6 +42,21 @@ class MainActivity : FlutterActivity() {
 
     override fun shouldDestroyEngineWithHost(): Boolean = false
 
+    override fun onPause() {
+        super.onPause()
+        keepEngineAwake()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        keepEngineAwake()
+    }
+
+    private fun keepEngineAwake() {
+        if (!LampKeepAliveService.isRunning) return
+        flutterEngine?.lifecycleChannel?.appIsResumed()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "niceledlamps/keep_alive")
@@ -82,9 +97,11 @@ class MainActivity : FlutterActivity() {
                     }
                     "sweepLan" -> {
                         val prefix = call.argument<String>("prefix") ?: ""
+                        val phoneIp = call.argument<String>("phoneIp") ?: ""
+                        val prefixLength = call.argument<Int>("prefixLength") ?: 24
                         Thread {
                             try {
-                                val neighbors = sweepLan(prefix)
+                                val neighbors = sweepLan(prefix, phoneIp, prefixLength)
                                 runOnUiThread { result.success(neighbors) }
                             } catch (error: Exception) {
                                 runOnUiThread {
@@ -360,20 +377,28 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun sweepLan(prefix: String): List<Map<String, String>> {
-        if (prefix.split('.').size != 3) return readArpTable()
+    private fun sweepLan(
+        prefix: String,
+        phoneIp: String,
+        prefixLength: Int,
+    ): List<Map<String, String>> {
         val bound = bindWifiNetwork()
-        Log.i("LedLan", "wifi bind=$bound")
+        Log.i("LedLan", "wifi bind=$bound prefix=$prefixLength phone=$phoneIp")
         val found = ConcurrentHashMap<String, MutableMap<String, String>>()
         try {
+            val hosts = lanHosts(phoneIp, prefix, prefixLength)
             val pool = Executors.newFixedThreadPool(32)
-            val jobs = (1..254).map { host ->
-                pool.submit { touchHost("$prefix.$host") }
+            val jobs = hosts.map { ip ->
+                pool.submit { touchHost(ip) }
             }
-            jobs.forEach { it.get(2, TimeUnit.SECONDS) }
+            jobs.forEach { job ->
+                runCatching { job.get(8, TimeUnit.SECONDS) }
+            }
             pool.shutdownNow()
-            Thread.sleep(1200)
-            rememberNeighbors(prefix, found)
+            Thread.sleep(900)
+            rememberNeighbors(phoneIp, prefix, prefixLength, found)
+            Thread.sleep(900)
+            rememberNeighbors(phoneIp, prefix, prefixLength, found)
             val names = Executors.newFixedThreadPool(16)
             val nameJobs = found.keys.map { ip ->
                 names.submit {
@@ -387,6 +412,7 @@ class MainActivity : FlutterActivity() {
             names.shutdownNow()
         } catch (error: Exception) {
             Log.w("LedLan", "sweep failed: ${error.message}")
+            rememberNeighbors(phoneIp, prefix, prefixLength, found)
         } finally {
             unbindWifiNetwork()
         }
@@ -394,13 +420,89 @@ class MainActivity : FlutterActivity() {
         return found.values.toList()
     }
 
-    private fun rememberNeighbors(prefix: String, found: ConcurrentHashMap<String, MutableMap<String, String>>) {
+    private fun lanHosts(phoneIp: String, prefix: String, prefixLength: Int): List<String> {
+        val prefixBits = prefixLength.coerceIn(16, 30)
+        val phoneValue = ipv4Long(phoneIp)
+        if (phoneValue == null) {
+            if (prefix.split('.').size != 3) return emptyList()
+            return (1..254).map { host -> "$prefix.$host" }
+        }
+        val mask = if (prefixBits == 0) 0L else (0xffffffffL shl (32 - prefixBits)) and 0xffffffffL
+        val network = phoneValue and mask
+        val broadcast = network or (mask.inv() and 0xffffffffL)
+        val hostCount = (broadcast - network - 1).coerceAtLeast(0)
+        val hosts = ArrayList<String>()
+        if (hostCount in 1..1024) {
+            var value = network + 1
+            while (value < broadcast) {
+                val ip = ipv4String(value)
+                if (ip != phoneIp) hosts.add(ip)
+                value++
+            }
+            return hosts
+        }
+        val local = phoneIp.split('.')
+        if (local.size == 4) {
+            val base = "${local[0]}.${local[1]}.${local[2]}"
+            for (host in 1..254) {
+                val ip = "$base.$host"
+                if (ip != phoneIp) hosts.add(ip)
+            }
+        }
+        return hosts
+    }
+
+    private fun ipv4Long(ip: String): Long? {
+        val parts = ip.split('.')
+        if (parts.size != 4) return null
+        var value = 0L
+        for (part in parts) {
+            val octet = part.toIntOrNull() ?: return null
+            if (octet !in 0..255) return null
+            value = (value shl 8) or octet.toLong()
+        }
+        return value
+    }
+
+    private fun ipv4String(value: Long): String {
+        return listOf(
+            (value ushr 24) and 0xff,
+            (value ushr 16) and 0xff,
+            (value ushr 8) and 0xff,
+            value and 0xff,
+        ).joinToString(".")
+    }
+
+    private fun samePrefix(ip: String, phoneIp: String, prefixLength: Int): Boolean {
+        val left = ipv4Long(ip) ?: return false
+        val right = ipv4Long(phoneIp) ?: return ip.startsWith("${phoneIp.substringBeforeLast('.')}.")
+        val bits = prefixLength.coerceIn(0, 32)
+        if (bits == 0) return true
+        val mask = if (bits == 32) 0xffffffffL else ((0xffffffffL shl (32 - bits)) and 0xffffffffL)
+        return (left and mask) == (right and mask)
+    }
+
+    private fun rememberNeighbors(
+        phoneIp: String,
+        prefix: String,
+        prefixLength: Int,
+        found: ConcurrentHashMap<String, MutableMap<String, String>>,
+    ) {
         for (entry in readArpTable()) {
             val ip = entry["ip"] ?: continue
-            if (!ip.startsWith("$prefix.")) continue
+            val matches = if (phoneIp.isNotBlank()) {
+                samePrefix(ip, phoneIp, prefixLength)
+            } else {
+                prefix.isNotBlank() && ip.startsWith("$prefix.")
+            }
+            if (!matches) continue
             val mac = entry["mac"].orEmpty()
             if (!isUnicastNeighbor(ip, mac)) continue
-            found[ip] = entry.toMutableMap()
+            val previous = found[ip]
+            val merged = entry.toMutableMap()
+            val previousName = previous?.get("name").orEmpty()
+            if (previousName.isNotBlank()) merged["name"] = previousName
+            found[ip] = merged
         }
     }
 
@@ -424,6 +526,30 @@ class MainActivity : FlutterActivity() {
             // A failed send still starts ARP for this address.
         } finally {
             socket?.close()
+        }
+        probeTcp(ip, intArrayOf(445, 139, 135, 3389, 22, 80, 443))
+        try {
+            InetAddress.getByName(ip).isReachable(180)
+        } catch (_: Exception) {
+            // ICMP is optional. TCP and UDP probes already trigger ARP.
+        }
+    }
+
+    private fun probeTcp(ip: String, ports: IntArray) {
+        for (port in ports) {
+            var client: java.net.Socket? = null
+            try {
+                client = java.net.Socket()
+                client.connect(java.net.InetSocketAddress(ip, port), 80)
+                return
+            } catch (_: Exception) {
+                // Closed ports still create a neighbor entry.
+            } finally {
+                try {
+                    client?.close()
+                } catch (_: Exception) {
+                }
+            }
         }
     }
 

@@ -15,6 +15,7 @@ void main() {
     expect(find.text('Garlands'), findsOneWidget);
     expect(find.text('Devices'), findsOneWidget);
     expect(find.text('Choose a garland'), findsOneWidget);
+    expect(find.text('Show status icon'), findsOneWidget);
     expect(find.text('Add a Bluetooth lamp'), findsOneWidget);
     expect(find.text('Add a Wi-Fi lamp'), findsOneWidget);
     expect(find.text('Lamp address'), findsNothing);
@@ -188,6 +189,10 @@ void main() {
     registry.startPattern(SoftwarePattern.pace);
     await tester.pump();
     expect(find.text('Pace colors'), findsOneWidget);
+    expect(
+      find.text('Pace paints a moving color line across the connected garlands.'),
+      findsOneWidget,
+    );
     expect(find.text('Color 1'), findsOneWidget);
     expect(find.text('Color 4'), findsOneWidget);
     expect(find.text('Add color'), findsOneWidget);
