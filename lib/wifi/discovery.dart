@@ -2,18 +2,20 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/services.dart';
-
 import '../protocol/magic_home_protocol.dart';
 import 'multicast_lock.dart';
+import 'wifi_link.dart';
 
 class WifiLampDiscovery {
   Future<List<MagicHomeDevice>> scan({
     Duration listenFor = const Duration(seconds: 4),
     int probes = 4,
-  }) async {
+  }) {
+    return WifiLink.run(() => _scan(listenFor, probes));
+  }
+
+  Future<List<MagicHomeDevice>> _scan(Duration listenFor, int probes) async {
     await MulticastLock.acquire();
-    final bound = await _bindWifi();
     RawDatagramSocket? socket;
     final found = <String, MagicHomeDevice>{};
     try {
@@ -47,7 +49,6 @@ class WifiLampDiscovery {
       // No Wi-Fi route: return whatever was already collected.
     } finally {
       socket?.close();
-      if (bound) await _unbindWifi();
       await MulticastLock.release();
     }
     final devices = found.values.toList()
@@ -107,29 +108,6 @@ class WifiLampDiscovery {
       }
     }
     return targets.map(InternetAddress.new).toList();
-  }
-
-  Future<bool> _bindWifi() async {
-    try {
-      return await const MethodChannel('niceledlamps/wifi')
-              .invokeMethod<bool>('bindWifi') ??
-          false;
-    } on MissingPluginException {
-      // Tests have no Android Wi-Fi channel.
-    } on PlatformException {
-      // Discovery continues on the default network.
-    }
-    return false;
-  }
-
-  Future<void> _unbindWifi() async {
-    try {
-      await const MethodChannel('niceledlamps/wifi').invokeMethod<void>('unbindWifi');
-    } on MissingPluginException {
-      // Tests have no Android Wi-Fi channel.
-    } on PlatformException {
-      // The process stays on the default network.
-    }
   }
 
   bool _isLanInterface(String name) {

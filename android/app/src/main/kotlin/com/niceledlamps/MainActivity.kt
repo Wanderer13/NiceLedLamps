@@ -100,6 +100,7 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "wifiInfo" -> result.success(readWifiInfo())
+                    "vpnBlocksWifi" -> result.success(vpnBlocksWifi())
                     "arpTable" -> result.success(readArpTable())
                     "bindWifi" -> result.success(bindWifiNetwork())
                     "unbindWifi" -> {
@@ -401,14 +402,23 @@ class MainActivity : FlutterActivity() {
         val scanPrefix = scanPrefixLength(prefixLength)
         try {
             val hosts = lanHosts(phoneIp, prefix, scanPrefix)
-            probeHosts(hosts, found)
-            Thread.sleep(400)
-            rememberNeighbors(phoneIp, prefix, scanPrefix, found)
-            val missing = hosts.filter { found[it] == null }
-            if (missing.isNotEmpty()) {
-                probeHosts(missing, found)
+            if (sweepWifiInterface(hosts, phoneIp, prefix, scanPrefix, found)) {
+                if (vpnBlocksWifi()) {
+                    // Name lookups would go into the tunnel and only time out.
+                    markWifiLamps(phoneIp, found)
+                    return found.values.toList()
+                }
+                probeHosts(found.keys.toList(), found)
+            } else {
+                probeHosts(hosts, found)
                 Thread.sleep(400)
                 rememberNeighbors(phoneIp, prefix, scanPrefix, found)
+                val missing = hosts.filter { found[it] == null }
+                if (missing.isNotEmpty()) {
+                    probeHosts(missing, found)
+                    Thread.sleep(400)
+                    rememberNeighbors(phoneIp, prefix, scanPrefix, found)
+                }
             }
             discoverNamedHosts(phoneIp, found)
             rememberNeighbors(phoneIp, prefix, scanPrefix, found)
@@ -425,6 +435,7 @@ class MainActivity : FlutterActivity() {
             }
             nameJobs.forEach { runCatching { it.get(1, TimeUnit.SECONDS) } }
             names.shutdownNow()
+            markWifiLamps(phoneIp, found)
         } catch (error: Exception) {
             Log.w("LedLan", "sweep failed: ${error.message}")
             rememberNeighbors(phoneIp, prefix, scanPrefix, found)
@@ -433,6 +444,61 @@ class MainActivity : FlutterActivity() {
         }
         Log.i("LedLan", "found=${found.size} ${found.keys}")
         return found.values.toList()
+    }
+
+    /**
+     * Makes the phone resolve every address through the Wi-Fi interface itself.
+     *
+     * A VPN sends the app's ordinary traffic into its tunnel, where local
+     * addresses do not exist. Devices that ignore ping still answer ARP, so they
+     * show up in the neighbor table. Returns false when Android refuses it.
+     */
+    private fun sweepWifiInterface(
+        hosts: List<String>,
+        phoneIp: String,
+        prefix: String,
+        prefixLength: Int,
+        found: ConcurrentHashMap<String, MutableMap<String, String>>,
+    ): Boolean {
+        val first = hosts.firstOrNull()?.let(::ipv4Long) ?: return false
+        val last = hosts.lastOrNull()?.let(::ipv4Long) ?: return false
+        val interfaceName = wifiInterfaceName()
+        for (waitMs in longArrayOf(1500, 1200)) {
+            val error = ArpLookup.sweep(interfaceName, first, last)
+            Log.i("LedLan", "sweep $interfaceName error=$error")
+            if (error != 0) return false
+            Thread.sleep(waitMs)
+            rememberNeighbors(phoneIp, prefix, prefixLength, found)
+        }
+        return found.isNotEmpty()
+    }
+
+    private fun markWifiLamps(
+        phoneIp: String,
+        found: ConcurrentHashMap<String, MutableMap<String, String>>,
+    ) {
+        val hosts = found.keys.filter { it != phoneIp }
+        if (hosts.isEmpty()) return
+        ArpLookup.openPorts(wifiInterfaceName(), hosts.joinToString("\n"), LAMP_PORT, 1200)
+            .lineSequence()
+            .forEach { ip -> found[ip]?.set("lamp", "1") }
+    }
+
+    private fun wifiInterfaceName(): String = wifiNetworkInterface()?.name ?: "wlan0"
+
+    /** True when a VPN covers this app and does not let it use Wi-Fi directly. */
+    private fun vpnBlocksWifi(): Boolean {
+        val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val active = connectivity.activeNetwork ?: return false
+        val capabilities = connectivity.getNetworkCapabilities(active) ?: return false
+        if (!capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+        val wifiNetwork = findWifiNetwork(connectivity) ?: return true
+        return try {
+            DatagramSocket().use { wifiNetwork.bindSocket(it) }
+            false
+        } catch (_: Exception) {
+            true
+        }
     }
 
     private fun probeHosts(
@@ -936,5 +1002,6 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         const val ENGINE_ID = "niceledlamps"
+        private const val LAMP_PORT = 5577
     }
 }

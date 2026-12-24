@@ -98,7 +98,7 @@ class ControlPanel extends StatelessWidget {
           max: 100,
           onChanged: registry.targets.isEmpty
               ? null
-              : (value) => registry.applySpeed(value.round()),
+              : (value) => registry.previewSpeed(value.round()),
           onChangeEnd: registry.targets.isEmpty
               ? null
               : (value) => registry.applySpeed(value.round()),
@@ -251,6 +251,9 @@ class ControlPanel extends StatelessWidget {
             max: 255,
             onChanged: registry.targets.isEmpty
                 ? null
+                : (value) => registry.applyWhite(value.round(), immediate: false),
+            onChangeEnd: registry.targets.isEmpty
+                ? null
                 : (value) => registry.applyWhite(value.round()),
           ),
         ],
@@ -262,56 +265,67 @@ class ControlPanel extends StatelessWidget {
         ],
         if (registry.activeLamp != null) ...[
           const SizedBox(height: 12),
-          Text('Color order', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 4),
-          Text(
-            'Tap Red, Green, then Blue. Pick the order that matches the strip.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            title: const Text('Lamp settings'),
+            subtitle: Text(
+              registry.showLedCount ? 'Color order and LED count' : 'Color order',
+            ),
             children: [
-              OutlinedButton(
-                onPressed: registry.targets.isEmpty
-                    ? null
-                    : () => registry.testColorChannel(const RgbColor(255, 0, 0)),
-                child: const Text('Red'),
+              Text('Color order', style: Theme.of(context).textTheme.titleMedium),
+              const SizedBox(height: 4),
+              Text(
+                'Tap Red, Green, then Blue. Pick the order that matches the strip.',
+                style: Theme.of(context).textTheme.bodySmall,
               ),
-              OutlinedButton(
-                onPressed: registry.targets.isEmpty
-                    ? null
-                    : () => registry.testColorChannel(const RgbColor(0, 255, 0)),
-                child: const Text('Green'),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton(
+                    onPressed: registry.targets.isEmpty
+                        ? null
+                        : () => registry.testColorChannel(const RgbColor(255, 0, 0)),
+                    child: const Text('Red'),
+                  ),
+                  OutlinedButton(
+                    onPressed: registry.targets.isEmpty
+                        ? null
+                        : () => registry.testColorChannel(const RgbColor(0, 255, 0)),
+                    child: const Text('Green'),
+                  ),
+                  OutlinedButton(
+                    onPressed: registry.targets.isEmpty
+                        ? null
+                        : () => registry.testColorChannel(const RgbColor(0, 0, 255)),
+                    child: const Text('Blue'),
+                  ),
+                ],
               ),
-              OutlinedButton(
-                onPressed: registry.targets.isEmpty
-                    ? null
-                    : () => registry.testColorChannel(const RgbColor(0, 0, 255)),
-                child: const Text('Blue'),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final order in ColorOrder.values)
+                    ChoiceChip(
+                      label: Text(order.label),
+                      selected: registry.colorOrder == order,
+                      onSelected: registry.targets.isEmpty
+                          ? null
+                          : (_) => registry.applyColorOrder(order),
+                    ),
+                ],
               ),
+              if (registry.showLedCount) ...[
+                const SizedBox(height: 12),
+                _LedCountCard(registry: registry),
+              ],
             ],
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final order in ColorOrder.values)
-                ChoiceChip(
-                  label: Text(order.label),
-                  selected: registry.colorOrder == order,
-                  onSelected: registry.targets.isEmpty
-                      ? null
-                      : (_) => registry.applyColorOrder(order),
-                ),
-            ],
-          ),
-        ],
-        if (registry.showLedCount) ...[
-          const SizedBox(height: 12),
-          _LedCountCard(registry: registry),
         ],
         if (registry.lastError != null) ...[
           const SizedBox(height: 12),

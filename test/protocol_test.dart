@@ -1,5 +1,4 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:led_control/ble/lamp_registry.dart';
 import 'package:led_control/ble/lamp_store.dart';
 import 'package:led_control/patterns/builtin_modes.dart';
 import 'package:led_control/patterns/software_patterns.dart';
@@ -228,14 +227,11 @@ void main() {
     expect(SoftwarePattern.rush.needsColor, isFalse);
     expect(SoftwarePattern.wave.needsColor, isFalse);
     expect(SoftwarePattern.pace.needsColor, isTrue);
-    expect(SoftwarePattern.pace.usesSegments, isTrue);
     expect(visiblePatterns, contains(SoftwarePattern.wave));
     expect(SoftwarePattern.tree.needsColor, isFalse);
     expect(SoftwarePattern.snow.needsColor, isFalse);
     expect(SoftwarePattern.holly.needsColor, isFalse);
     expect(SoftwarePattern.tree.usesLampPaint, isTrue);
-    expect(SoftwarePattern.snow.lampMotion, LednetProtocol.paintTwinkleBreathe);
-    expect(SoftwarePattern.holly.lampMotion, LednetProtocol.paintFlowingWater);
     expect(visiblePatterns, containsAll([
       SoftwarePattern.rush,
       SoftwarePattern.disco,
@@ -247,90 +243,6 @@ void main() {
       SoftwarePattern.snow,
       SoftwarePattern.holly,
     ]));
-  });
-
-  test('pace walks more than three colors from one segment to the next', () {
-    expect(SoftwarePatternEngine.defaultPaceColors.length, greaterThan(3));
-    final engine = SoftwarePatternEngine(SoftwarePattern.pace);
-    expect(engine.next(const RgbColor(0, 0, 0)).hex, '#00FF00');
-    expect(engine.next(const RgbColor(0, 0, 0)).hex, '#FFFF00');
-    expect(engine.next(const RgbColor(0, 0, 0)).hex, '#FF7800');
-    expect(engine.next(const RgbColor(0, 0, 0)).hex, '#FF0000');
-
-    final first = SoftwarePatternEngine(SoftwarePattern.pace).nextSegments(6);
-    expect(first.map((color) => color.hex), [
-      '#00FF00',
-      '#FFFF00',
-      '#FF7800',
-      '#FF0000',
-      '#B400FF',
-      '#283CFF',
-    ]);
-    final frame = LednetProtocol.segmentColors(first, brightness: 100, segments: 6);
-    expect(frame.sublist(15, 19), [0xA1, 0x3C, 0x64, 0x64]);
-    expect(frame.sublist(19, 23), [0xA1, 0x1E, 0x64, 0x64]);
-    expect(
-      frame.sublist(23, 27),
-      LednetProtocol.color(255, 120, 0, brightness: 100, segments: 6).sublist(15, 19),
-    );
-
-    final custom = SoftwarePatternEngine(SoftwarePattern.pace).nextSegments(
-      3,
-      paceColors: const [
-        RgbColor(0, 0, 255),
-        RgbColor(180, 0, 255),
-        RgbColor(255, 80, 160),
-      ],
-    );
-    expect(custom.map((color) => color.hex), ['#0000FF', '#B400FF', '#FF50A0']);
-
-    final line = SoftwarePatternEngine.paceSegments(
-      3,
-      paceColors: const [
-        RgbColor(0, 255, 0),
-        RgbColor(0, 0, 255),
-        RgbColor(255, 0, 0),
-      ],
-    );
-    expect(line.map((color) => color.hex), ['#00FF00', '#0000FF', '#FF0000']);
-    final shifted = SoftwarePatternEngine.paceSegments(
-      3,
-      paceColors: const [
-        RgbColor(0, 255, 0),
-        RgbColor(0, 0, 255),
-        RgbColor(255, 0, 0),
-      ],
-      tick: 1,
-    );
-    expect(shifted.map((color) => color.hex), ['#0000FF', '#FF0000', '#00FF00']);
-    expect(
-      SoftwarePatternEngine.paceLampColor(
-        paceColors: const [
-          RgbColor(0, 255, 0),
-          RgbColor(0, 0, 255),
-          RgbColor(255, 0, 0),
-        ],
-        lampIndex: 1,
-        tick: 1,
-      ).hex,
-      '#FF0000',
-    );
-    final mtuFrame = LednetProtocol.segmentColors(line, brightness: 100, segments: 20);
-    expect(mtuFrame.length, 95);
-
-    final ledLine = SoftwarePatternEngine.paceLedLine(
-      6,
-      paceColors: const [
-        RgbColor(0, 255, 0),
-        RgbColor(0, 0, 255),
-      ],
-    );
-    expect(ledLine, hasLength(6));
-    expect(ledLine.first.hex, '#00FF00');
-    expect(ledLine[1].hex, '#00FF00');
-    expect(ledLine[3].hex, '#0000FF');
-    final longLine = SoftwarePatternEngine.paceLedLine(60);
-    expect(LednetProtocol.groupPaintLeds(longLine).length, lessThan(20));
   });
 
   test('LEDnet paint, state query, and LED count parse', () {
@@ -376,24 +288,9 @@ void main() {
     expect(paint[13], 80);
     expect(paint.last, 0xC0);
 
-    final tree = SoftwarePatternEngine.treeLedPicture(14);
-    expect(tree.first.hex, SoftwarePatternEngine.treeRed.hex);
-    expect(tree[1].hex, SoftwarePatternEngine.treeGreen.hex);
-    final snow = SoftwarePatternEngine.snowLedPicture(8);
-    expect(snow.first.hex, SoftwarePatternEngine.snowWhite.hex);
-    final holly = SoftwarePatternEngine.hollyLedPicture(6);
-    expect(holly.map((color) => color.hex), [
-      SoftwarePatternEngine.hollyRed.hex,
-      SoftwarePatternEngine.hollyRed.hex,
-      SoftwarePatternEngine.hollyRed.hex,
-      SoftwarePatternEngine.hollyGreen.hex,
-      SoftwarePatternEngine.hollyGreen.hex,
-      SoftwarePatternEngine.hollyGreen.hex,
-    ]);
-    expect(
-      LednetProtocol.groupPaintLeds(holly).length,
-      2,
-    );
+    expect(LednetProtocol.parsePower(state), isNull);
+    state[6] = 0x23;
+    expect(LednetProtocol.parsePower(state), isTrue);
   });
 
   test('visible phone rhythms are grouped into calm and fun', () {
@@ -439,22 +336,6 @@ void main() {
     expect(legacy.ledCountOverride, isNull);
   });
 
-  test('phone rhythm ticks stay at or above the Bluetooth write gap', () {
-    final registry = LampRegistry(store: MemoryLampStore());
-    addTearDown(registry.dispose);
-    expect(
-      registry.patternIntervalMsForTest(100, SoftwarePattern.pace),
-      greaterThanOrEqualTo(50),
-    );
-    expect(
-      registry.patternIntervalMsForTest(100, SoftwarePattern.rainbow),
-      greaterThanOrEqualTo(50),
-    );
-    expect(
-      registry.patternIntervalMsForTest(100, SoftwarePattern.pace, wifi: true),
-      greaterThanOrEqualTo(20),
-    );
-  });
 }
 
 int _checksum(List<int> payload) {

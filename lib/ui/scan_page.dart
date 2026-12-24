@@ -86,8 +86,8 @@ class _ScanPageState extends State<ScanPage> {
             title: const Text('Show status icon'),
             subtitle: Text(
               registry.showStatusIcon
-                  ? 'Keeps garlands playing after you leave the app. Android shows a small lamp in the status bar.'
-                  : 'Hides the status-bar lamp. Leaving the app may pause the live chase until you open the app again.',
+                  ? 'Keeps the phone linked to your garlands after you leave the app. Android shows a small lamp in the status bar.'
+                  : 'Hides the status-bar lamp. Modes keep playing on the garlands, and the app links to them again when you open it.',
             ),
             value: registry.showStatusIcon,
             onChanged: (value) => registry.setShowStatusIcon(value),
@@ -202,11 +202,11 @@ class _ScanPageState extends State<ScanPage> {
       if (connected == 1) {
         return registry.showStatusIcon
             ? 'Controlling ${active.name}. The phone notification keeps it connected.'
-            : 'Controlling ${active.name}. Open the app again if the light pauses.';
+            : 'Controlling ${active.name}. The mode keeps playing if you close the app.';
       }
       return registry.showStatusIcon
           ? 'Controlling ${active.name} · $connected connected. The phone notification keeps them connected.'
-          : 'Controlling ${active.name} · $connected connected. Open the app again if a light pauses.';
+          : 'Controlling ${active.name} · $connected connected. Modes keep playing if you close the app.';
     }
     if (registry.scanning) return 'Searching nearby…';
     if (registry.garlands.isEmpty) return 'Turn the garland on and keep it nearby.';

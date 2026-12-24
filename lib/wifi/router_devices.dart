@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 import '../permissions/app_permissions.dart';
+import 'wifi_link.dart';
 
 class RouterNetworkInfo {
   const RouterNetworkInfo({
@@ -25,22 +26,30 @@ class RouterClient {
     required this.mac,
     required this.name,
     required this.role,
+    this.isLamp = false,
   });
 
   final String ip;
   final String mac;
   final String name;
   final String role;
+
+  /// The Magic Home control port answered.
+  final bool isLamp;
 }
 
 class RouterScanResult {
   const RouterScanResult({
     required this.info,
     required this.clients,
+    this.vpnBlocked = false,
   });
 
   final RouterNetworkInfo info;
   final List<RouterClient> clients;
+
+  /// A VPN keeps this app off Wi-Fi, so names and lamp control are unavailable.
+  final bool vpnBlocked;
 }
 
 class RouterDeviceScanner {
@@ -61,6 +70,7 @@ class RouterDeviceScanner {
         mac: client.mac.isNotEmpty ? client.mac : (previous?.mac ?? ''),
         name: client.name.isNotEmpty ? client.name : (previous?.name ?? ''),
         role: client.role != 'device' ? client.role : (previous?.role ?? 'device'),
+        isLamp: client.isLamp || (previous?.isLamp ?? false),
       );
     }
 
@@ -83,9 +93,9 @@ class RouterDeviceScanner {
       );
     }
 
-    final bound = await _bindWifi();
-    try {
-      for (final entry in await _sweepLan(info)) {
+    final vpnBlocked = await WifiLink.vpnBlocksWifi();
+    return WifiLink.run(() async {
+      for (final entry in await _sweepLan(info, vpnBlocked)) {
         if (_sameSubnet(entry.ip, info.phoneIp, info.prefixLength)) remember(entry);
       }
       for (final entry in await _readArp()) {
@@ -95,7 +105,7 @@ class RouterDeviceScanner {
       final clients = found.values.toList();
       for (var i = 0; i < clients.length; i++) {
         final client = clients[i];
-        if (client.name.isNotEmpty) continue;
+        if (client.name.isNotEmpty || vpnBlocked) continue;
         final host = await _lookupName(client.ip);
         if (host == null) continue;
         clients[i] = RouterClient(
@@ -103,6 +113,7 @@ class RouterDeviceScanner {
           mac: client.mac,
           name: host,
           role: client.role,
+          isLamp: client.isLamp,
         );
       }
 
@@ -111,34 +122,11 @@ class RouterDeviceScanner {
         if (role != 0) return role;
         return _ipValue(a.ip).compareTo(_ipValue(b.ip));
       });
-      return RouterScanResult(info: info, clients: clients);
-    } finally {
-      if (bound) await _unbindWifi();
-    }
+      return RouterScanResult(info: info, clients: clients, vpnBlocked: vpnBlocked);
+    });
   }
 
-  Future<bool> _bindWifi() async {
-    try {
-      return await _channel.invokeMethod<bool>('bindWifi') ?? false;
-    } on PlatformException {
-      // Probes then use the default network.
-    } on MissingPluginException {
-      // Tests have no Android Wi-Fi channel.
-    }
-    return false;
-  }
-
-  Future<void> _unbindWifi() async {
-    try {
-      await _channel.invokeMethod<void>('unbindWifi');
-    } on PlatformException {
-      // The process stays on the default network.
-    } on MissingPluginException {
-      // Tests have no Android Wi-Fi channel.
-    }
-  }
-
-  Future<List<RouterClient>> _sweepLan(RouterNetworkInfo info) async {
+  Future<List<RouterClient>> _sweepLan(RouterNetworkInfo info, bool vpnBlocked) async {
     final parts = info.phoneIp.split('.');
     if (parts.length != 4) return _readArp();
     final prefix = '${parts[0]}.${parts[1]}.${parts[2]}';
@@ -156,12 +144,14 @@ class RouterDeviceScanner {
               mac: item['mac'] as String? ?? '',
               name: item['name'] as String? ?? '',
               role: 'device',
+              isLamp: item['lamp'] == '1',
             ),
       ].where((client) => client.ip.isNotEmpty).toList();
       final extras = swept.where(
         (client) => client.ip != info.phoneIp && client.ip != info.gateway,
       );
-      if (extras.isNotEmpty) return swept;
+      // Ordinary probes cannot leave the VPN tunnel, so there is no fallback then.
+      if (extras.isNotEmpty || vpnBlocked) return swept;
       final fallback = await _fallbackSweep(info);
       final merged = <String, RouterClient>{};
       for (final client in [...swept, ...fallback, ...await _readArp()]) {

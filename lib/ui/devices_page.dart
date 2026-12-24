@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../ble/lamp_registry.dart';
 import '../wifi/router_devices.dart';
+import '../wifi/wifi_link.dart';
 
 class DevicesPage extends StatefulWidget {
   const DevicesPage({super.key, required this.registry, this.autoScan = true});
@@ -45,6 +46,13 @@ class _DevicesPageState extends State<DevicesPage> {
     await _scanLan();
   }
 
+  void _show(RouterScanResult result) {
+    setState(() => _lan = result);
+    for (final client in result.clients) {
+      if (client.isLamp) widget.registry.addFoundWifiLamp(client.ip, name: client.name);
+    }
+  }
+
   Future<void> _scanLan() async {
     setState(() {
       _scanningLan = true;
@@ -57,7 +65,7 @@ class _DevicesPageState extends State<DevicesPage> {
         result = await _scanner.scan();
       }
       if (!mounted) return;
-      setState(() => _lan = result);
+      _show(result);
     } catch (error) {
       if (!mounted) return;
       if ('$error'.contains('not connected to Wi-Fi')) {
@@ -65,7 +73,7 @@ class _DevicesPageState extends State<DevicesPage> {
           await Future<void>.delayed(const Duration(milliseconds: 1200));
           final result = await _scanner.scan();
           if (!mounted) return;
-          setState(() => _lan = result);
+          _show(result);
           return;
         } catch (retryError) {
           if (!mounted) return;
@@ -128,6 +136,17 @@ class _DevicesPageState extends State<DevicesPage> {
             ),
           ],
           if (lan != null) ...[
+            if (lan.vpnBlocked) ...[
+              const SizedBox(height: 8),
+              const Card(
+                margin: EdgeInsets.zero,
+                child: ListTile(
+                  leading: Icon(Icons.vpn_lock),
+                  title: Text('VPN is on'),
+                  subtitle: Text(WifiLink.vpnHint),
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             Text('${lan.info.ssid} · ${lan.clients.length} devices'),
             const SizedBox(height: 8),
@@ -136,11 +155,13 @@ class _DevicesPageState extends State<DevicesPage> {
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(
                   leading: Icon(
-                    client.role == 'router'
-                        ? Icons.router
-                        : client.role == 'phone'
-                            ? Icons.smartphone
-                            : Icons.devices,
+                    client.isLamp
+                        ? Icons.lightbulb
+                        : client.role == 'router'
+                            ? Icons.router
+                            : client.role == 'phone'
+                                ? Icons.smartphone
+                                : Icons.devices,
                   ),
                   title: Text(client.name.isEmpty ? client.ip : client.name),
                   subtitle: Text(
@@ -148,6 +169,8 @@ class _DevicesPageState extends State<DevicesPage> {
                       client.ip,
                       if (client.role == 'router') 'router',
                       if (client.role == 'phone') 'this phone',
+                      if (client.isLamp) 'Wi-Fi lamp, connect it on the Garlands tab',
+                      if (client.mac.isNotEmpty) client.mac,
                     ].join(' · '),
                   ),
                 ),

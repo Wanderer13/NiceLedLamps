@@ -259,6 +259,48 @@ class LednetProtocol {
     return wrap(payload, seq: seq);
   }
 
+  /// A lamp-run animation with any palette. The lamp keeps playing it alone.
+  static Uint8List effect({
+    required int performMode,
+    required List<RgbColor> palette,
+    int otherMode = 0,
+    int direction = 1,
+    int speed = 80,
+    int brightness = 100,
+    int seq = 0,
+  }) {
+    final payload = <int>[
+      0xE1,
+      0x01,
+      0x00,
+      brightness.clamp(1, 100),
+      performMode,
+      otherMode,
+      direction,
+      100,
+      speed.clamp(1, 100),
+      0x00,
+      0xA1,
+      0x00,
+      0x00,
+      0x00,
+      palette.length,
+    ];
+    for (final color in palette) {
+      final hsv = _rgbToHsv(color.r, color.g, color.b);
+      final packed = packHueSaturation(hsv.hue, hsv.saturation);
+      payload.addAll([0xA1, packed.hi, packed.lo, hsv.value]);
+    }
+    return wrap(payload, seq: seq);
+  }
+
+  static bool? parsePower(List<int> data) {
+    if (data.length < 7 || data[0] != 0xEA || data[1] != 0x81) return null;
+    if (data[6] == 0x23) return true;
+    if (data[6] == 0x24) return false;
+    return null;
+  }
+
   static int frameLengthForSegments(int segments) {
     final count = segments.clamp(1, defaultSegments);
     return 8 + 7 + (count * 4);

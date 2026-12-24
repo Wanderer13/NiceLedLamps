@@ -149,7 +149,12 @@ void main() {
     expect(find.text('Color'), findsOneWidget);
     expect(find.widgetWithText(ChoiceChip, 'Red'), findsOneWidget);
     expect(find.text('Purple'), findsOneWidget);
-    expect(find.text('Color order'), findsOneWidget);
+    expect(find.text('Color order'), findsOneWidget); // Subtitle of the closed section.
+    expect(find.text('RGB'), findsNothing);
+    await tester.ensureVisible(find.text('Lamp settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lamp settings'));
+    await tester.pumpAndSettle();
     expect(find.widgetWithText(OutlinedButton, 'Red'), findsOneWidget);
     expect(find.text('RGB'), findsOneWidget);
     expect(find.text('GRB'), findsOneWidget);
@@ -201,7 +206,7 @@ void main() {
     await tester.pump();
     expect(find.text('Pace colors'), findsOneWidget);
     expect(
-      find.text('Pace paints a moving color line across the connected garlands.'),
+      find.text('This lamp plays Pace with its own built-in colors, not the colors below.'),
       findsOneWidget,
     );
     registry.selectLamp('lamp-c');
@@ -215,6 +220,10 @@ void main() {
     await tester.ensureVisible(find.text('Paint preview'));
     await tester.pumpAndSettle();
     expect(find.text('Paint preview'), findsOneWidget);
+    await tester.ensureVisible(find.text('Lamp settings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Lamp settings'));
+    await tester.pumpAndSettle();
     expect(find.text('LED count'), findsOneWidget);
     expect(find.text('Use lamp count'), findsOneWidget);
     registry.selectLamp('lamp-b');

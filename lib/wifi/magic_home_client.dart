@@ -6,20 +6,40 @@ import '../protocol/magic_home_protocol.dart';
 
 class MagicHomeClient {
   Socket? _socket;
+  StreamSubscription<Uint8List>? _subscription;
+  final List<int> _received = <int>[];
+  void Function()? _onData;
+
+  /// Called when the lamp or the network ends the connection.
+  void Function()? onClosed;
+
   int model = 0;
   bool nineByte = false;
+  int? pixelCount;
 
   bool get isConnected => _socket != null;
 
-  Future<void> connect(String ip) async {
+  Future<void> connect(String ip, {int port = MagicHomeProtocol.controlPort}) async {
     await disconnect();
     final socket = await Socket.connect(
       ip,
-      MagicHomeProtocol.controlPort,
+      port,
       timeout: const Duration(seconds: 4),
     );
     socket.setOption(SocketOption.tcpNoDelay, true);
     _socket = socket;
+    // A socket can be listened to only once, so one listener stays for its life.
+    _subscription = socket.listen(
+      (data) {
+        _received.addAll(data);
+        if (_received.length > 1024) {
+          _received.removeRange(0, _received.length - 1024);
+        }
+        _onData?.call();
+      },
+      onError: (_) => _dropped(socket),
+      onDone: () => _dropped(socket),
+    );
     final state = await readState();
     if (state != null) {
       model = state.model;
@@ -30,17 +50,23 @@ class MagicHomeClient {
     }
   }
 
-  int? pixelCount;
+  void _dropped(Socket socket) {
+    if (!identical(_socket, socket)) return;
+    _socket = null;
+    _subscription = null;
+    socket.destroy();
+    _onData?.call();
+    onClosed?.call();
+  }
 
   Future<void> disconnect() async {
     final socket = _socket;
+    final subscription = _subscription;
     _socket = null;
+    _subscription = null;
     if (socket == null) return;
-    try {
-      await socket.close();
-    } on SocketException {
-      // The lamp may already have dropped the only allowed TCP session.
-    }
+    await subscription?.cancel();
+    socket.destroy();
   }
 
   Future<void> send(Uint8List frame) async {
@@ -52,67 +78,32 @@ class MagicHomeClient {
     await socket.flush();
   }
 
-  Future<int?> readPixelCount() async {
-    final socket = _socket;
-    if (socket == null) return null;
-    final buffer = BytesBuilder(copy: false);
-    final done = Completer<int?>();
-    late StreamSubscription<Uint8List> subscription;
-    subscription = socket.listen(
-      (data) {
-        buffer.add(data);
-        final count = MagicHomeProtocol.parsePixelCount(buffer.toBytes());
-        if (count != null && !done.isCompleted) {
-          done.complete(count);
-        }
-      },
-      onError: (_) {
-        if (!done.isCompleted) done.complete(null);
-      },
-      onDone: () {
-        if (!done.isCompleted) done.complete(null);
-      },
-    );
-    try {
-      await send(MagicHomeProtocol.requestStripSetting());
-      return await done.future.timeout(
-        const Duration(milliseconds: 900),
-        onTimeout: () => MagicHomeProtocol.parsePixelCount(buffer.toBytes()),
-      );
-    } finally {
-      await subscription.cancel();
-    }
+  Future<int?> readPixelCount() {
+    return _ask(MagicHomeProtocol.requestStripSetting(), MagicHomeProtocol.parsePixelCount);
   }
 
-  Future<MagicHomeState?> readState() async {
-    final socket = _socket;
-    if (socket == null) return null;
-    final buffer = BytesBuilder(copy: false);
-    final done = Completer<MagicHomeState?>();
-    late StreamSubscription<Uint8List> subscription;
-    subscription = socket.listen(
-      (data) {
-        buffer.add(data);
-        final state = MagicHomeProtocol.parseState(buffer.toBytes());
-        if (state != null && !done.isCompleted) {
-          done.complete(state);
-        }
-      },
-      onError: (_) {
-        if (!done.isCompleted) done.complete(null);
-      },
-      onDone: () {
-        if (!done.isCompleted) done.complete(null);
-      },
-    );
+  Future<MagicHomeState?> readState() {
+    return _ask(MagicHomeProtocol.stateQuery(), MagicHomeProtocol.parseState);
+  }
+
+  /// Sends a query and waits for a reply that [parse] understands.
+  Future<T?> _ask<T>(Uint8List query, T? Function(List<int> bytes) parse) async {
+    if (_socket == null) return null;
+    _received.clear();
+    final done = Completer<T?>();
+    _onData = () {
+      if (done.isCompleted) return;
+      final reply = parse(_received);
+      if (reply != null || _socket == null) done.complete(reply);
+    };
     try {
-      await send(MagicHomeProtocol.stateQuery());
+      await send(query);
       return await done.future.timeout(
         const Duration(milliseconds: 900),
-        onTimeout: () => MagicHomeProtocol.parseState(buffer.toBytes()),
+        onTimeout: () => null,
       );
     } finally {
-      await subscription.cancel();
+      _onData = null;
     }
   }
 }

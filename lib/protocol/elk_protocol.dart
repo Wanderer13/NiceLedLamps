@@ -53,6 +53,17 @@ class ElkProtocol {
     return Uint8List.fromList([0x7E, 0x05, 0x03, opcode & 0xFF, 0x03, 0xFF, 0xFF, 0x00, 0xEF]);
   }
 
+  /// MELK controllers number their effects differently from ELK-BLEDOM.
+  static bool isMelkName(String name) => name.trim().toUpperCase().startsWith('MELK');
+
+  static Uint8List melkEffect(int id) {
+    return Uint8List.fromList([0x7E, 0x05, 0x03, id & 0xFF, 0x06, 0xFF, 0xFF, 0x00, 0xEF]);
+  }
+
+  static Uint8List melkScene(int id) {
+    return Uint8List.fromList([0x7E, 0x05, 0x31, id & 0xFF, 0x07, 0xFF, 0xFF, 0x01, 0xEF]);
+  }
+
   static Uint8List prepareWrite(Uint8List frame, String deviceName, {Random? random}) {
     if (!isEncryptedName(deviceName)) return frame;
     if (frame.length != 9) return frame;

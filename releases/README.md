@@ -4,6 +4,7 @@ Install packages for Nice LED Lamps.
 
 | Version | File |
 | --- | --- |
+| 1.4.0 | [nice-led-lamps-1.4.0.apk](nice-led-lamps-1.4.0.apk) |
 | 1.3.2 | [nice-led-lamps-1.3.2.apk](nice-led-lamps-1.3.2.apk) |
 | 1.3.1 | [nice-led-lamps-1.3.1.apk](nice-led-lamps-1.3.1.apk) |
 | 1.3.0 | [nice-led-lamps-1.3.0.apk](nice-led-lamps-1.3.0.apk) |
@@ -13,7 +14,7 @@ Install packages for Nice LED Lamps.
 Copy the APK to the phone and open it, or install it over USB:
 
 ```powershell
-adb install -r releases/nice-led-lamps-1.3.2.apk
+adb install -r releases/nice-led-lamps-1.4.0.apk
 ```
 
-Version 1.3.2 finds Wi-Fi clients without relying on the neighbor table, leaves IOTBT paint before Steady or White, lights every painted LED, applies Speed across the whole slider, and makes White work on every lamp family. Build notes are in [docs/build.md](../docs/build.md).
+Version 1.4.0 lets the lamp play every mode from one command instead of streaming colors from the phone, sends only the latest change so modes no longer get stuck, stops saved garlands that are off from blocking the list, and lists Wi-Fi devices while a VPN is on. Build notes are in [docs/build.md](../docs/build.md).

@@ -33,12 +33,6 @@ class _LedAppState extends State<LedApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_registry.handleAppResumed());
-      return;
-    }
-    if (state == AppLifecycleState.inactive ||
-        state == AppLifecycleState.hidden ||
-        state == AppLifecycleState.paused) {
-      _registry.handleAppBackgrounded();
     }
   }
 

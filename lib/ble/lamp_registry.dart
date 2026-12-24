@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
+import '../patterns/lamp_modes.dart';
 import '../patterns/software_patterns.dart';
 import '../permissions/app_permissions.dart';
 import '../protocol/lamp_models.dart';
@@ -11,6 +12,7 @@ import '../protocol/lednet_protocol.dart';
 import '../protocol/magic_home_protocol.dart';
 import '../wifi/discovery.dart';
 import '../wifi/magic_home_client.dart';
+import '../wifi/wifi_link.dart';
 import 'keep_alive.dart';
 import 'lamp_connection.dart';
 import 'lamp_store.dart';
@@ -43,12 +45,14 @@ class LampRegistry extends ChangeNotifier {
 
   static const int maxBleConnections = 6;
 
+  /// Shortest pause between two updates of one lamp while a slider moves.
+  static const Duration _updateGap = Duration(milliseconds: 150);
+
   final LampStore _store;
   final BleScanner _scanner = BleScanner();
   final BleLampConnector _bleConnector = BleLampConnector();
   final WifiLampDiscovery _wifiDiscovery = WifiLampDiscovery();
   final Map<String, SavedLamp> _remembered = {};
-  final Map<String, SoftwarePattern> _heldPatterns = {};
   final Set<String> _waiting = <String>{};
 
   final Map<String, VisibleLamp> _visible = {};
@@ -56,6 +60,10 @@ class LampRegistry extends ChangeNotifier {
   final Map<String, int> _seenOrder = {};
   final Map<String, StreamSubscription<BluetoothConnectionState>> _links = {};
   final Set<String> _intentionalDisconnect = <String>{};
+  final Map<String, _Outbox> _outboxes = {};
+
+  /// Bluetooth devices heard during the current or latest scan.
+  final Set<String> _heard = <String>{};
   int _nextOrder = 0;
 
   bool scanning = false;
@@ -68,19 +76,14 @@ class LampRegistry extends ChangeNotifier {
   String? activeId;
   final Set<String> selectedIds = <String>{};
 
-  Timer? _colorTimer;
   Timer? _scanUiTimer;
   Timer? _retryTimer;
-  Timer? _paceTimer;
-  Timer? _watchdog;
-  int _paceTick = 0;
-  bool _paceBusy = false;
-  DateTime _paceBusySince = DateTime.fromMillisecondsSinceEpoch(0);
-  final Map<String, _LampSession> _sessions = {};
-  final Map<String, Future<void>> _writeChains = {};
   StreamSubscription<BluetoothAdapterState>? _adapterSub;
   bool _autoSearchStarted = false;
   bool _retrying = false;
+  bool _scannedForMore = false;
+  Future<void>? _bleScan;
+  bool _disposed = false;
 
   List<VisibleLamp> get visible => garlands;
 
@@ -157,122 +160,37 @@ class LampRegistry extends ChangeNotifier {
   int get speed => activeLamp?.speed ?? 60;
   bool get powerOn => activeLamp?.powerOn ?? true;
   bool get colorNeeded => activeLamp?.colorNeeded ?? false;
-  SoftwarePattern? get activePattern {
-    final id = activeId;
-    if (id == null) return null;
-    return _sessions[id]?.pattern ?? _heldPatterns[id];
-  }
+  SoftwarePattern? get activePattern => activeLamp?.pattern;
   int? get activeModeId => activeLamp?.activeModeId;
-
-  bool get paceChaseActive =>
-      _connected.keys.any(_lampHasPace) ||
-      _heldPatterns.values.any((pattern) => pattern == SoftwarePattern.pace);
 
   String get paceLineHint {
     final lamp = activeLamp;
     if (lamp == null) return 'Pace walks the chosen colors along a line.';
-    if (lamp.family == ProtocolFamily.lednet || lamp.isAddressableMagicHome) {
-      return 'Pace walks the chosen colors LED by LED along this garland.';
+    if (!lamp.usesColor(SoftwarePattern.pace)) {
+      return 'This lamp plays Pace with its own built-in colors, not the colors below.';
     }
-    if (lamp.family == ProtocolFamily.mrStar ||
-        lamp.family == ProtocolFamily.magicHome) {
-      return 'Pace stores the chosen colors on this lamp so the chase keeps running.';
+    switch (lamp.family) {
+      case ProtocolFamily.lednet:
+        return 'Pace walks the chosen colors LED by LED along this garland.';
+      case ProtocolFamily.mrStar:
+        return 'The number of colors picks one of the chases built into this lamp.';
+      case ProtocolFamily.magicHome:
+      case ProtocolFamily.elk:
+      case ProtocolFamily.triones:
+      case ProtocolFamily.magicBlue:
+      case ProtocolFamily.unknown:
+        return 'Pace steps through the chosen colors on this lamp.';
     }
-    if (_connected.length > 1) {
-      return 'Pace paints a moving color line across the connected garlands.';
-    }
-    return 'Pace cycles the chosen colors on this garland.';
   }
 
-  bool _lampHasPace(String id) =>
-      _sessions[id]?.pattern == SoftwarePattern.pace ||
-      _heldPatterns[id] == SoftwarePattern.pace;
-
-  SoftwarePattern? _patternFor(String id) =>
-      _sessions[id]?.pattern ?? _heldPatterns[id];
-
-  bool _lampHasPaint(String id) {
-    final pattern = _patternFor(id);
-    final lamp = _connected[id];
-    return pattern != null &&
-        pattern.usesLampPaint &&
-        lamp != null &&
-        _usesStoredEffect(lamp, pattern);
-  }
-
-  bool _usesStoredEffect(ConnectedLamp lamp, SoftwarePattern pattern) {
-    if (!pattern.usesLampPaint) return false;
-    if (lamp.family == ProtocolFamily.lednet) return true;
-    if (lamp.family == ProtocolFamily.mrStar && pattern == SoftwarePattern.pace) {
-      return true;
-    }
-    if (lamp.family == ProtocolFamily.magicHome &&
-        (pattern == SoftwarePattern.pace || lamp.isAddressableMagicHome)) {
-      return true;
-    }
-    return false;
-  }
-
-  bool _paceNeedsPhoneTimer() {
-    return _connected.values.any(
-      (lamp) =>
-          _lampHasPace(lamp.id) &&
-          lamp.reachable &&
-          !_usesStoredEffect(lamp, SoftwarePattern.pace),
-    );
-  }
-
+  /// Lamps play modes on their own, so only lost links need attention here.
   Future<void> handleAppResumed() async {
-    _releaseStuckTicks();
-    for (final lamp in _connected.values) {
-      final pattern = _heldPatterns[lamp.id] ?? _sessions[lamp.id]?.pattern;
-      if (pattern == null || !lamp.reachable) continue;
-      if (pattern == SoftwarePattern.pace) {
-        if (_paceNeedsPhoneTimer() && _paceTimer == null) _startPaceChase();
-        if (_usesStoredEffect(lamp, SoftwarePattern.pace) && !lamp.lampPaintActive) {
-          unawaited(_paintLampPattern(lamp, SoftwarePattern.pace));
-        }
-        continue;
-      }
-      if (_usesStoredEffect(lamp, pattern)) {
-        if (!lamp.lampPaintActive) {
-          unawaited(_paintLampPattern(lamp, pattern));
-        }
-        continue;
-      }
-      if (_sessions[lamp.id]?.timer == null) {
-        _startPatternFor(lamp.id, pattern);
-      }
-    }
-    if (_waiting.isNotEmpty) {
-      await retryHeld();
-    }
+    if (_waiting.isNotEmpty) await retryHeld();
     notifyListeners();
   }
 
-  void handleAppBackgrounded() {
-    _ensureWatchdog();
-  }
-
   void handleKeepAliveHeartbeat() {
-    _releaseStuckTicks();
-    for (final lamp in _connected.values) {
-      final pattern = _heldPatterns[lamp.id] ?? _sessions[lamp.id]?.pattern;
-      if (pattern == null || !lamp.reachable) continue;
-      if (_usesStoredEffect(lamp, pattern)) {
-        continue;
-      }
-      if (pattern == SoftwarePattern.pace) {
-        if (_paceNeedsPhoneTimer() && _paceTimer == null) {
-          _restartPaceTimer();
-          unawaited(_tickPaceChase());
-        }
-        continue;
-      }
-      if (_sessions[lamp.id]?.timer == null) {
-        _startPatternFor(lamp.id, pattern);
-      }
-    }
+    if (_waiting.isNotEmpty) unawaited(retryHeld());
   }
 
   Future<void> startAutoSearch() async {
@@ -297,7 +215,6 @@ class LampRegistry extends ChangeNotifier {
     _holdRememberedPlaceholders();
     _syncKeepAlive();
     _ensureRetry();
-    _ensureWatchdog();
     await refresh();
   }
 
@@ -314,7 +231,7 @@ class LampRegistry extends ChangeNotifier {
     scanning = false;
     if (lastError == null) {
       if (_connected.isNotEmpty) {
-        status = 'Connected: ${_connected.length}';
+        status = _statusAfterLinkChange();
       } else {
         final count = visible.length;
         status = count == 0 ? 'No garlands found yet' : 'Found: $count';
@@ -324,7 +241,12 @@ class LampRegistry extends ChangeNotifier {
     await _reconnectRemembered();
   }
 
-  Future<void> _scanBle() async {
+  /// A search started during another one joins it, so neither cuts the other off.
+  Future<void> _scanBle() {
+    return _bleScan ??= _runBleScan().whenComplete(() => _bleScan = null);
+  }
+
+  Future<void> _runBleScan() async {
     if (!_bleSupported) {
       status = 'Bluetooth is available in the Android app';
       return;
@@ -345,8 +267,10 @@ class LampRegistry extends ChangeNotifier {
         status = lastError!;
         return;
       }
+      _heard.clear();
       await _scanner.start(
         onHit: (hit) {
+          _heard.add(hit.id);
           final previous = _visible[hit.id];
           final name = _cleanName(hit.name);
           final changed = previous == null ||
@@ -367,7 +291,7 @@ class LampRegistry extends ChangeNotifier {
           if (_waiting.contains(hit.id)) {
             unawaited(retryHeld());
           }
-          if (_allRememberedBleVisible()) {
+          if (_allWaitingBleHeard()) {
             unawaited(_scanner.stop());
           }
         },
@@ -436,19 +360,12 @@ class LampRegistry extends ChangeNotifier {
             final device = lamp.bleDevice;
             if (device == null) throw StateError('Bluetooth device is missing');
             final connected = await _bleConnector.connect(device: device, name: lamp.name);
-            final saved = _remembered[lamp.id];
-            if (saved != null) _copySavedOnto(connected, saved);
-            connected.reachable = true;
-            _waiting.remove(connected.id);
-            _connected[connected.id] = connected;
-            _watchConnection(connected);
-            selectLamp(connected.id);
-            await _rememberConnected(connected);
-            if (saved != null) {
-              await _applySavedState(saved);
-            } else if (paceChaseActive) {
-              _startPaceChase();
+            if (waiting && !_waiting.contains(lamp.id)) {
+              await connected.disconnect(); // Released while it was connecting.
+              continue;
             }
+            await _adopt(connected);
+            _watchConnection(connected);
             _rememberOrder(lamp.id);
             _visible[lamp.id] = VisibleLamp(
               id: lamp.id,
@@ -465,6 +382,9 @@ class LampRegistry extends ChangeNotifier {
         } catch (error) {
           if (_remembered.containsKey(lamp.id)) {
             _markWaiting(lamp.id, lamp.name);
+            if (error is WifiBlocked) lastError = '$error';
+          } else if (error is WifiBlocked) {
+            lastError = '$error';
           } else {
             lastError = '${lamp.name}: $error';
           }
@@ -483,17 +403,17 @@ class LampRegistry extends ChangeNotifier {
     }
   }
 
+  /// Looks once for further garlands. Later searches start with a tap.
   Future<void> _scanForMore() async {
-    if (scanning || connecting || !_bleSupported) return;
+    if (_scannedForMore || scanning || connecting || !_bleSupported) return;
+    _scannedForMore = true;
     scanning = true;
     notifyListeners();
     try {
       await _scanBle();
     } finally {
       scanning = false;
-      if (_connected.isNotEmpty) {
-        status = 'Connected: ${_connected.length}';
-      }
+      if (_connected.isNotEmpty) status = _statusAfterLinkChange();
       notifyListeners();
     }
   }
@@ -505,6 +425,10 @@ class LampRegistry extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    if (_connected.containsKey(ip) && !_waiting.contains(ip)) {
+      selectLamp(ip);
+      return;
+    }
     if (connecting) return;
     connecting = true;
     lastError = null;
@@ -514,7 +438,7 @@ class LampRegistry extends ChangeNotifier {
       await _connectWifi(ip, name: name);
       status = 'Connected: ${_connected.length}';
     } catch (error) {
-      lastError = 'Wi-Fi $ip: $error';
+      lastError = error is WifiBlocked ? '$error' : 'Wi-Fi $ip: $error';
       status = 'Could not connect';
     } finally {
       connecting = false;
@@ -525,11 +449,17 @@ class LampRegistry extends ChangeNotifier {
 
   Future<void> _connectWifi(String ip, {String? name}) async {
     final client = MagicHomeClient();
+    final waiting = _waiting.contains(ip);
     try {
-      await client.connect(ip);
-    } catch (error) {
+      await WifiLink.run(() => client.connect(ip));
+    } catch (_) {
       await client.disconnect();
+      if (await WifiLink.vpnBlocksWifi()) throw const WifiBlocked();
       rethrow;
+    }
+    if (waiting && !_waiting.contains(ip)) {
+      await client.disconnect(); // Released while it was connecting.
+      return;
     }
     final lamp = ConnectedLamp(
       id: ip,
@@ -544,18 +474,10 @@ class LampRegistry extends ChangeNotifier {
       lamp.ledCountReady = true;
       lamp.ledCount = pixels;
     }
-    final saved = _remembered[ip];
-    if (saved != null) _copySavedOnto(lamp, saved);
-    lamp.reachable = true;
-    _waiting.remove(ip);
-    _connected[ip] = lamp;
-    selectLamp(ip);
-    await _rememberConnected(lamp);
-    if (saved != null) {
-      await _applySavedState(saved);
-    } else if (paceChaseActive) {
-      _startPaceChase();
-    }
+    client.onClosed = () {
+      if (identical(_connected[ip], lamp)) _markWaiting(ip, lamp.name);
+    };
+    await _adopt(lamp);
     _rememberOrder(ip);
     _visible[ip] = VisibleLamp(
       id: ip,
@@ -567,10 +489,49 @@ class LampRegistry extends ChangeNotifier {
     );
   }
 
+  /// Puts a fresh link in place of the held lamp and sends it the wanted light.
+  Future<void> _adopt(ConnectedLamp lamp) async {
+    final previous = _connected[lamp.id];
+    if (previous != null) {
+      _remembered[lamp.id] = _snapshot(previous);
+      unawaited(previous.release());
+    }
+    final saved = _remembered[lamp.id];
+    if (saved != null) {
+      if (previous != null && previous.ledCountFromLamp && !lamp.ledCountFromLamp) {
+        lamp.queriedLedCount = previous.queriedLedCount;
+        lamp.ledCountFromLamp = true;
+        lamp.ledCountReady = true;
+      }
+      _copySavedOnto(lamp, saved);
+      lamp.paceSlot = previous?.paceSlot ?? 0;
+    }
+    lamp.reachable = true;
+    _waiting.remove(lamp.id);
+    _connected[lamp.id] = lamp;
+    if (saved == null || activeId == null) selectLamp(lamp.id);
+    if (saved != null) unawaited(_push(lamp, _Change.values));
+    await _persistRemembered();
+  }
+
+  /// Lists a Wi-Fi lamp found by the network scan on the Garlands tab.
+  void addFoundWifiLamp(String ip, {String name = ''}) {
+    if (_visible.containsKey(ip)) return;
+    _rememberOrder(ip);
+    _visible[ip] = VisibleLamp(
+      id: ip,
+      name: name.isEmpty ? 'Wi-Fi lamp $ip' : name,
+      link: LampLink.wifi,
+      family: ProtocolFamily.magicHome,
+      likelyLamp: true,
+      ip: ip,
+    );
+    notifyListeners();
+  }
+
   Future<void> disconnect(String id) async {
     _intentionalDisconnect.add(id);
     await _links.remove(id)?.cancel();
-    _stopSession(id);
     final lamp = _connected.remove(id);
     selectedIds.remove(id);
     if (activeId == id) {
@@ -583,9 +544,7 @@ class LampRegistry extends ChangeNotifier {
     _intentionalDisconnect.remove(id);
     _remembered.remove(id);
     _waiting.remove(id);
-    _heldPatterns.remove(id);
     await _persistRemembered();
-    if (_connected.isEmpty) unawaited(stopPattern());
     status = _statusAfterLinkChange();
     _syncKeepAlive();
     _ensureRetry();
@@ -609,72 +568,14 @@ class LampRegistry extends ChangeNotifier {
     });
   }
 
+  /// One quick attempt after a drop. The retry timer takes over if it fails.
   Future<void> _restoreConnection(String id) async {
-    if (_intentionalDisconnect.contains(id)) return;
-    if (connecting) {
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-      if (_intentionalDisconnect.contains(id) || connecting) return;
-    }
-    if (!_connected.containsKey(id)) return;
-    if (bluetoothOff) {
-      _markWaiting(id, _connected[id]?.name ?? id);
-      return;
-    }
-    final visible = _visible[id];
-    final device = visible?.bleDevice ?? _connected[id]?.bleDevice ?? (_bleSupported ? BluetoothDevice.fromId(id) : null);
-    if (device == null) {
-      _markWaiting(id, _connected[id]?.name ?? id);
-      return;
-    }
-
-    status = 'Keeping connection to ${visible?.name ?? _connected[id]?.name ?? 'garland'}';
-    notifyListeners();
-    try {
-      await _scanner.stop();
-      final restored = await _bleConnector.connect(
-        device: device,
-        name: visible?.name ?? _connected[id]!.name,
-      );
-      if (_intentionalDisconnect.contains(id)) {
-        await restored.disconnect();
-        return;
-      }
-      final previous = _connected[id];
-      restored.color = previous?.color ?? restored.color;
-      restored.paceColors = List<RgbColor>.from(
-        previous?.paceColors ?? restored.paceColors,
-      );
-      restored.paceSlot = previous?.paceSlot ?? restored.paceSlot;
-      restored.brightness = previous?.brightness ?? restored.brightness;
-      restored.powerOn = previous?.powerOn ?? restored.powerOn;
-      restored.white = previous?.white ?? restored.white;
-      restored.speed = previous?.speed ?? restored.speed;
-      restored.activeModeId = previous?.activeModeId;
-      restored.colorNeeded = previous?.colorNeeded ?? restored.colorNeeded;
-      restored.segmentCount = previous?.segmentCount ?? restored.segmentCount;
-      restored.ledCount = previous?.ledCount ?? restored.ledCount;
-      restored.queriedLedCount = previous?.queriedLedCount ?? restored.queriedLedCount;
-      restored.ledCountOverride = previous?.ledCountOverride ?? restored.ledCountOverride;
-      restored.ledCountReady = previous?.ledCountReady ?? restored.ledCountReady;
-      restored.ledCountFromLamp = previous?.ledCountFromLamp ?? restored.ledCountFromLamp;
-      restored.colorOrder = previous?.colorOrder ?? restored.colorOrder;
-      restored.applyLedCountOverride(restored.ledCountOverride);
-      restored.reportedSegments = previous?.reportedSegments ?? restored.reportedSegments;
-      restored.reachable = true;
-      _waiting.remove(id);
-      _connected[id] = restored;
-      if (activeId == null) selectLamp(id);
-      _watchConnection(restored);
-      final saved = _remembered[id];
-      if (saved != null) await _applySavedState(saved);
-      status = _statusAfterLinkChange();
-      lastError = null;
-    } catch (error) {
-      _markWaiting(id, visible?.name ?? _connected[id]?.name ?? id);
-    }
-    _syncKeepAlive();
-    _ensureRetry();
-    notifyListeners();
+    final lamp = _connected[id];
+    if (lamp == null || _intentionalDisconnect.contains(id)) return;
+    _markWaiting(id, lamp.name);
+    final saved = _remembered[id];
+    if (bluetoothOff || saved == null) return;
+    await connectMany([_visible[id] ?? _targetFor(saved)]);
   }
 
   void setShowAllBle(bool value) {
@@ -695,7 +596,6 @@ class LampRegistry extends ChangeNotifier {
     selectedIds
       ..clear()
       ..add(id);
-    _colorTimer?.cancel();
     notifyListeners();
   }
 
@@ -723,25 +623,102 @@ class LampRegistry extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Records what changed and sends the lamp's current state.
+  ///
+  /// Only the latest wanted state matters, so taps made while a command is on
+  /// its way are merged instead of queued.
+  Future<void> _push(ConnectedLamp lamp, Iterable<_Change> changes) {
+    if (!lamp.reachable) return Future<void>.value(); // Sent on reconnect.
+    final outbox = _outboxes.putIfAbsent(lamp.id, _Outbox.new);
+    outbox.pending.addAll(changes);
+    return outbox.running ??= _drain(lamp.id, outbox);
+  }
+
+  Future<void> _drain(String id, _Outbox outbox) async {
+    await Future<void>.value(); // Lets changes from one tap travel together.
+    while (outbox.pending.isNotEmpty) {
+      final work = {...outbox.pending};
+      outbox.pending.clear();
+      final lamp = _connected[id];
+      if (_disposed || lamp == null || !lamp.reachable) continue;
+      try {
+        await _send(lamp, work);
+        lastError = null;
+      } catch (error) {
+        if (lamp.reachable) lastError = '${lamp.name}: $error';
+      }
+      notifyListeners();
+      if (outbox.pending.isNotEmpty) await Future<void>.delayed(_updateGap);
+    }
+    outbox.running = null;
+  }
+
+  Future<void> _send(ConnectedLamp lamp, Set<_Change> work) async {
+    if (work.contains(_Change.power)) await lamp.setPower(lamp.powerOn);
+    // A lamp that is off keeps its settings and gets them when it is turned on.
+    if (!lamp.powerOn) return;
+    final look = work.contains(_Change.look);
+    if (look) {
+      await _sendLook(lamp);
+    } else if (work.contains(_Change.speed)) {
+      await lamp.setSpeed(lamp.speed);
+    }
+    if (!lamp.powerOn || !work.contains(_Change.brightness)) return;
+    if (look && lamp.lookSetsBrightness) return;
+    await lamp.setBrightness(lamp.brightness);
+  }
+
+  Future<void> _sendLook(ConnectedLamp lamp) {
+    final pattern = lamp.pattern;
+    if (pattern != null) return lamp.playPattern(pattern);
+    final modeId = lamp.activeModeId;
+    if (modeId != null) return lamp.setMode(modeId);
+    if (lamp.white > 0 && lamp.supportsWhite) return lamp.setWhite(lamp.white);
+    return lamp.setColor(lamp.color);
+  }
+
+  /// Shows the change at once, sends it, and saves it unless a drag goes on.
+  Future<void> _apply(
+    ConnectedLamp lamp,
+    Iterable<_Change> changes, {
+    bool save = true,
+  }) async {
+    notifyListeners();
+    final sending = _push(lamp, changes);
+    if (save) await _persistRemembered();
+    await sending;
+  }
+
+  /// A new look also turns the lamp on.
+  Future<void> _applyLook(ConnectedLamp lamp, {bool save = true}) {
+    final wasOff = !lamp.powerOn;
+    lamp.powerOn = true;
+    return _apply(
+      lamp,
+      wasOff ? _Change.values : const [_Change.look],
+      save: save,
+    );
+  }
+
+  void _setSteady(ConnectedLamp lamp) {
+    lamp.pattern = null;
+    lamp.activeModeId = null;
+    lamp.colorNeeded = true;
+  }
+
   Future<void> applyPower(bool on) async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    await stopPattern();
     lamp.powerOn = on;
-    notifyListeners();
-    if (lamp.reachable) {
-      await _serializeLamp(lamp.id, () => _forTargets((target) => target.setPower(on)));
-    }
-    await _persistRemembered();
+    await _apply(lamp, on ? _Change.values : const [_Change.power]);
   }
 
   Future<void> applySolidColor() async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    await stopPattern();
-    lamp.colorNeeded = true;
-    notifyListeners();
-    await applyColor(lamp.color);
+    _setSteady(lamp);
+    lamp.white = 0;
+    await _applyLook(lamp);
   }
 
   void selectPaceSlot(int slot) {
@@ -757,10 +734,7 @@ class LampRegistry extends ChangeNotifier {
     if (lamp.paceColors.length >= SoftwarePatternEngine.maxPaceColors) return;
     lamp.paceColors.add(color ?? colorForPaceAdd(lamp));
     lamp.paceSlot = lamp.paceColors.length - 1;
-    _syncPacePalette(lamp);
-    notifyListeners();
-    await _repaintActiveLampModes();
-    await _persistRemembered();
+    await _applyPacePalette(lamp);
   }
 
   Future<void> removePaceColor() async {
@@ -770,19 +744,14 @@ class LampRegistry extends ChangeNotifier {
     final slot = lamp.paceSlot.clamp(0, lamp.paceColors.length - 1);
     lamp.paceColors.removeAt(slot);
     lamp.paceSlot = slot.clamp(0, lamp.paceColors.length - 1);
-    _syncPacePalette(lamp);
-    notifyListeners();
-    await _repaintActiveLampModes();
-    await _persistRemembered();
+    await _applyPacePalette(lamp);
   }
 
-  void _syncPacePalette(ConnectedLamp source) {
-    if (!paceChaseActive) return;
-    for (final lamp in _connected.values) {
-      if (identical(lamp, source)) continue;
-      lamp.paceColors = List<RgbColor>.from(source.paceColors);
-      lamp.paceSlot = source.paceSlot.clamp(0, lamp.paceColors.length - 1);
-    }
+  Future<void> _applyPacePalette(ConnectedLamp lamp, {bool save = true}) {
+    final played = lamp.pattern == SoftwarePattern.pace &&
+        lamp.usesColor(SoftwarePattern.pace);
+    if (played) return _applyLook(lamp, save: save);
+    return _apply(lamp, const [], save: save);
   }
 
   RgbColor colorForPaceAdd(ConnectedLamp lamp) {
@@ -798,65 +767,21 @@ class LampRegistry extends ChangeNotifier {
     return extras[lamp.paceColors.length % extras.length];
   }
 
+  /// Uses [next] for the selected lamp. Pass `immediate: false` while dragging.
   Future<void> applyColor(RgbColor next, {bool immediate = true}) async {
     final lamp = activeLamp;
-    final id = activeId;
-    if (lamp == null || id == null) return;
-    if (activePattern == SoftwarePattern.pace) {
+    if (lamp == null) return;
+    final pattern = lamp.pattern;
+    if (pattern == SoftwarePattern.pace) {
       final slot = lamp.paceSlot.clamp(0, lamp.paceColors.length - 1);
       lamp.paceColors[slot] = next;
-      lamp.colorNeeded = true;
-      lamp.white = 0;
-      lamp.powerOn = true;
-      _syncPacePalette(lamp);
-      notifyListeners();
-      _colorTimer?.cancel();
-      if (immediate) {
-        await _repaintActiveLampModes();
-        await _persistRemembered();
-        return;
-      }
-      _colorTimer = Timer(const Duration(milliseconds: 90), () {
-        if (activeId == id) {
-          unawaited(_repaintActiveLampModes());
-          unawaited(_persistRemembered());
-        }
-      });
+      await _applyPacePalette(lamp, save: immediate);
       return;
     }
-    lamp.colorNeeded = true;
     lamp.color = next;
     lamp.white = 0;
-    lamp.powerOn = true;
-    notifyListeners();
-    await stopPattern();
-    _colorTimer?.cancel();
-    if (immediate) {
-      await _sendColor(id, next);
-      return;
-    }
-    _colorTimer = Timer(const Duration(milliseconds: 90), () {
-      if (activeId == id) unawaited(_sendColor(id, lamp.color));
-    });
-  }
-
-  Future<void> _sendColor(String id, RgbColor next) async {
-    final session = _session(id);
-    final epoch = session.epoch;
-    await _serializeLamp(id, () async {
-      if (session.epoch != epoch) return;
-      final lamp = _connected[id];
-      if (lamp == null) return;
-      if (!lamp.reachable) return;
-      try {
-        await lamp.setColor(next);
-        lastError = null;
-      } catch (error) {
-        lastError = '${lamp.name}: $error';
-      }
-      notifyListeners();
-    });
-    await _persistRemembered();
+    if (pattern == null || !lamp.usesColor(pattern)) _setSteady(lamp);
+    await _applyLook(lamp, save: immediate);
   }
 
   ColorOrder get colorOrder => activeLamp?.colorOrder ?? ColorOrder.rgb;
@@ -869,75 +794,52 @@ class LampRegistry extends ChangeNotifier {
       activeLamp?.family == ProtocolFamily.lednet ||
       (activeLamp?.isAddressableMagicHome ?? false);
 
+  /// The colors this lamp gets for the active mode, repeated along the strip.
   List<RgbColor> get paintPreview {
     final lamp = activeLamp;
     final pattern = activePattern;
     if (lamp == null || pattern == null || !pattern.usesLampPaint) {
       return const [];
     }
-    if (lamp.family == ProtocolFamily.lednet || lamp.isAddressableMagicHome) {
-      return [
-        for (final color in SoftwarePatternEngine.lampPicture(
-          pattern,
-          lamp.ledCount,
-          paceColors: lamp.paceColors,
-        ))
-          lamp.wireColor(color),
-      ];
-    }
-    if (pattern == SoftwarePattern.pace && _connected.length > 1) {
-      final lamps = _connected.values.toList();
-      return [
-        for (var i = 0; i < lamps.length; i++)
-          lamps[i].wireColor(
-            SoftwarePatternEngine.paceLampColor(
-              paceColors: lamp.paceColors,
-              lampIndex: i,
-              tick: 0,
-            ),
-          ),
-      ];
-    }
-    final picture = SoftwarePatternEngine.lampPicture(
-      pattern,
-      1,
-      paceColors: lamp.paceColors,
-    );
-    return [lamp.wireColor(picture.first)];
+    final palette = switch (lamp.family) {
+      ProtocolFamily.lednet => segmentEffectFor(
+        pattern,
+        color: lamp.color,
+        paceColors: lamp.paceColors,
+      ).palette,
+      ProtocolFamily.magicHome => paletteEffectFor(
+        pattern,
+        color: lamp.color,
+        paceColors: lamp.paceColors,
+      )?.palette,
+      _ => null,
+    };
+    if (palette == null || palette.isEmpty) return const [];
+    final count = showLedCount ? lamp.ledCount : palette.length;
+    return [
+      for (var i = 0; i < count; i++) palette[i % palette.length],
+    ];
   }
 
   Future<void> applyColorOrder(ColorOrder order) async {
     final lamp = activeLamp;
     if (lamp == null) return;
     lamp.colorOrder = order;
-    notifyListeners();
-    if (lamp.reachable) {
-      await _resendCurrentLight(lamp);
-    }
-    await _persistRemembered();
+    await _applyLook(lamp);
   }
 
   Future<void> testColorChannel(RgbColor color) async {
     final lamp = activeLamp;
     if (lamp == null || !lamp.reachable) return;
-    lamp.colorNeeded = true;
-    lamp.color = color;
-    lamp.white = 0;
-    lamp.powerOn = true;
-    notifyListeners();
-    await stopPattern();
-    await _sendColor(lamp.id, color);
+    _setSteady(lamp);
+    await applyColor(color);
   }
 
   Future<void> applyLedCountOverride(int count) async {
     final lamp = activeLamp;
     if (lamp == null) return;
     lamp.applyLedCountOverride(count);
-    notifyListeners();
-    if (lamp.reachable) {
-      await _repaintIfNeeded(lamp);
-    }
-    await _persistRemembered();
+    await _apply(lamp, const []);
   }
 
   Future<void> useLampLedCount() async {
@@ -945,602 +847,71 @@ class LampRegistry extends ChangeNotifier {
     if (lamp == null) return;
     lamp.applyLedCountOverride(null);
     if (lamp.reachable && lamp.family == ProtocolFamily.lednet) {
-      await _serializeLamp(lamp.id, () => lamp.queryLedCount());
+      await lamp.queryLedCount();
     }
-    notifyListeners();
-    if (lamp.reachable) {
-      await _repaintIfNeeded(lamp);
-    }
-    await _persistRemembered();
+    await _apply(lamp, const []);
   }
 
-  Future<void> _resendCurrentLight(ConnectedLamp lamp) async {
-    final pattern = _patternFor(lamp.id);
-    if (pattern != null && _usesStoredEffect(lamp, pattern)) {
-      await _paintLampPattern(lamp, pattern);
-      return;
-    }
-    if (pattern != null) {
-      return;
-    }
-    if (lamp.white > 0 && lamp.supportsWhite) {
-      await _serializeLamp(lamp.id, () => lamp.setWhite(lamp.white));
-      return;
-    }
-    await _sendColor(lamp.id, lamp.color);
-  }
+  Future<void> previewBrightness(int value) => _setBrightness(value, save: false);
 
-  Future<void> _repaintIfNeeded(ConnectedLamp lamp) async {
-    final pattern = _patternFor(lamp.id);
-    if (pattern != null && _usesStoredEffect(lamp, pattern)) {
-      await _paintLampPattern(lamp, pattern);
-    }
-  }
+  Future<void> applyBrightness(int value) => _setBrightness(value);
 
-  void previewBrightness(int value) {
+  Future<void> _setBrightness(int value, {bool save = true}) async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    lamp.brightness = value.clamp(0, 100);
-    notifyListeners();
+    final next = value.clamp(0, 100);
+    final changed = lamp.brightness != next;
+    lamp.brightness = next;
+    await _apply(lamp, [if (changed) _Change.brightness], save: save);
   }
 
-  Future<void> applyBrightness(int value) async {
+  Future<void> previewSpeed(int value) => _setSpeed(value, save: false);
+
+  Future<void> applySpeed(int value) => _setSpeed(value);
+
+  Future<void> _setSpeed(int value, {bool save = true}) async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    lamp.brightness = value.clamp(0, 100);
-    notifyListeners();
-    if (lamp.reachable) {
-      await _serializeLamp(lamp.id, () async {
-        if (_lampHasPaint(lamp.id)) {
-          await _paintLampPattern(lamp, _patternFor(lamp.id)!);
-          return;
-        }
-        await lamp.setBrightness(lamp.brightness);
-      });
-    }
-    await _persistRemembered();
+    final next = value.clamp(0, 100);
+    final changed = lamp.speed != next;
+    lamp.speed = next;
+    await _apply(lamp, [if (changed) _Change.speed], save: save);
   }
 
-  Future<void> applyWhite(int value) async {
+  /// Sets the white level. Pass `immediate: false` while dragging.
+  Future<void> applyWhite(int value, {bool immediate = true}) async {
     final lamp = activeLamp;
     if (lamp == null) return;
+    _setSteady(lamp);
     lamp.white = value.clamp(0, 255);
-    lamp.powerOn = true;
-    lamp.colorNeeded = true;
-    notifyListeners();
-    await stopPattern();
-    if (lamp.reachable) {
-      await _serializeLamp(lamp.id, () async {
-        if (lamp.supportsWhite) await lamp.setWhite(lamp.white);
-      });
-    }
-    await _persistRemembered();
+    await _applyLook(lamp, save: immediate);
   }
 
   Future<void> applyMode(int modeId) async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    await stopPattern();
-    lamp.colorNeeded = false;
-    lamp.powerOn = true;
+    lamp.pattern = null;
     lamp.activeModeId = modeId;
-    notifyListeners();
-    if (lamp.reachable) {
-      await _serializeLamp(lamp.id, () => lamp.setMode(modeId));
-    }
-    notifyListeners();
-    await _persistRemembered();
+    lamp.colorNeeded = false;
+    await _applyLook(lamp);
   }
 
-  void previewSpeed(int value) {
-    final lamp = activeLamp;
-    if (lamp == null) return;
-    lamp.speed = value.clamp(0, 100);
-    notifyListeners();
-  }
-
-  Future<void> applySpeed(int value) async {
-    final lamp = activeLamp;
-    if (lamp == null) return;
-    lamp.speed = value.clamp(0, 100);
-    notifyListeners();
-    if (paceChaseActive) {
-      for (final other in _connected.values) {
-        other.speed = lamp.speed;
-      }
-      _restartPaceTimer();
-      if (_paceNeedsPhoneTimer()) {
-        unawaited(_tickPaceChase());
-      }
-      await _updateStoredMotionSpeed();
-    } else {
-      final id = activeId;
-      if (id != null) {
-        _restartPatternTimer(id);
-        unawaited(_tickPattern(id));
-      }
-      if (_lampHasPaint(lamp.id)) {
-        await _updateStoredMotionSpeed();
-      }
-    }
-    if (lamp.reachable) {
-      await _serializeLamp(lamp.id, () => lamp.setSpeed(lamp.speed));
-    }
-    await _persistRemembered();
-  }
-
+  /// Starts a mode on the selected lamp. The lamp then plays it by itself.
   Future<void> startPattern(SoftwarePattern pattern) async {
-    final id = activeId;
-    if (id == null) return;
-    if (pattern == SoftwarePattern.pace) {
-      await _stopPaceChase();
-      await stopPattern();
-      _startPaceChase();
-      notifyListeners();
-      unawaited(_persistRemembered());
-      return;
-    }
-    await _stopPaceChase();
-    await stopPattern();
-    _startPatternFor(id, pattern);
-    notifyListeners();
-    unawaited(_persistRemembered());
-  }
-
-  void _startPatternFor(String id, SoftwarePattern pattern) {
-    final lamp = _connected[id];
+    final lamp = activeLamp;
     if (lamp == null) return;
-    if (pattern == SoftwarePattern.pace) {
-      _startPaceChase();
-      return;
-    }
-    _stopSession(id);
-    lamp.colorNeeded = pattern.needsColor;
-    lamp.powerOn = true;
+    lamp.pattern = pattern;
     lamp.activeModeId = null;
-    if (!lamp.reachable) {
-      _heldPatterns[id] = pattern;
-      return;
-    }
-    _heldPatterns.remove(id);
-    final session = _session(id);
-    session.pattern = pattern;
-    session.engine = SoftwarePatternEngine(pattern);
-    if (_usesStoredEffect(lamp, pattern)) {
-      unawaited(_paintLampPattern(lamp, pattern));
-      return;
-    }
-    session.timer = Timer.periodic(_patternInterval(lamp.speed, pattern, lamp), (_) {
-      unawaited(_tickPattern(id));
-    });
-    unawaited(_tickPattern(id));
-    _ensureWatchdog();
+    lamp.colorNeeded = pattern.needsColor;
+    await _applyLook(lamp);
   }
 
-  void _startPaceChase() {
-    final source = activeLamp;
-    if (source == null) return;
-    unawaited(_stopPaceChase(keepHeld: false, stopPaint: false));
-    for (final lamp in _connected.values) {
-      _stopSession(lamp.id);
-      lamp.paceColors = List<RgbColor>.from(source.paceColors);
-      lamp.paceSlot = source.paceSlot.clamp(0, lamp.paceColors.length - 1);
-      lamp.speed = source.speed;
-      lamp.colorNeeded = true;
-      lamp.powerOn = true;
-      lamp.activeModeId = null;
-      if (!lamp.reachable) {
-        _heldPatterns[lamp.id] = SoftwarePattern.pace;
-        continue;
-      }
-      _heldPatterns.remove(lamp.id);
-      final session = _session(lamp.id);
-      session.pattern = SoftwarePattern.pace;
-      session.engine = SoftwarePatternEngine(SoftwarePattern.pace);
-    }
-    _paceTick = 0;
-    for (final lamp in _connected.values) {
-      if (lamp.reachable && _usesStoredEffect(lamp, SoftwarePattern.pace)) {
-        unawaited(_paintLampPattern(lamp, SoftwarePattern.pace));
-      }
-    }
-    _restartPaceTimer();
-    if (_paceNeedsPhoneTimer()) {
-      unawaited(_tickPaceChase());
-    }
-    _ensureWatchdog();
-  }
-
-  void _restartPaceTimer() {
-    _paceTimer?.cancel();
-    _paceTimer = null;
-    if (!_paceNeedsPhoneTimer()) return;
-    final speed = activeLamp?.speed ?? 60;
-    _paceTimer = Timer.periodic(
-      _patternInterval(speed, SoftwarePattern.pace, activeLamp),
-      (_) {
-        unawaited(_tickPaceChase());
-      },
-    );
-  }
-
-  Future<void> _stopPaceChase({bool keepHeld = false, bool stopPaint = true}) async {
-    _paceTimer?.cancel();
-    _paceTimer = null;
-    _paceBusy = false;
-    for (final id in _connected.keys.toList()) {
-      final lamp = _connected[id];
-      if (stopPaint && lamp != null && lamp.lampPaintActive) {
-        await _stopLampPaint(lamp);
-      }
-      if (_sessions[id]?.pattern == SoftwarePattern.pace) {
-        _stopSession(id);
-      }
-      if (!keepHeld && _heldPatterns[id] == SoftwarePattern.pace) {
-        _heldPatterns.remove(id);
-      }
-    }
-  }
-
-  Future<void> _paintLampPattern(ConnectedLamp lamp, SoftwarePattern pattern) async {
-    if (!lamp.reachable || !_usesStoredEffect(lamp, pattern)) return;
-    try {
-      await _serializeLamp(lamp.id, () async {
-        if (lamp.family == ProtocolFamily.lednet) {
-          if (!lamp.ledCountReady && lamp.ledCountOverride == null) {
-            await lamp.queryLedCount();
-          }
-          await lamp.ensureLednetMtu();
-          await lamp.paintLedPicture(
-            SoftwarePatternEngine.lampPicture(
-              pattern,
-              lamp.ledCount,
-              paceColors: lamp.paceColors,
-            ),
-            motion: pattern.lampMotion,
-            speed: lamp.speed,
-          );
-          return;
-        }
-        if (lamp.family == ProtocolFamily.mrStar) {
-          await lamp.startMrStarChase(lamp.paceColors.length);
-          return;
-        }
-        if (lamp.family == ProtocolFamily.magicHome) {
-          final picture = lamp.isAddressableMagicHome
-              ? SoftwarePatternEngine.lampPicture(
-                  pattern,
-                  lamp.ledCount,
-                  paceColors: lamp.paceColors,
-                )
-              : lamp.paceColors;
-          await lamp.setCustomPattern(
-            pattern == SoftwarePattern.pace
-                ? lamp.paceColors
-                : _paletteFromPicture(picture, pattern),
-          );
-        }
-      });
-      lastError = null;
-    } catch (error) {
-      lastError = '${lamp.name}: $error';
-      notifyListeners();
-    }
-  }
-
-  List<RgbColor> _paletteFromPicture(List<RgbColor> picture, SoftwarePattern _) {
-    final unique = <String, RgbColor>{};
-    for (final color in picture) {
-      unique.putIfAbsent(color.hex, () => color);
-    }
-    return unique.values.take(16).toList();
-  }
-
-  Future<void> _repaintActiveLampModes() async {
-    for (final lamp in _connected.values) {
-      final pattern = _patternFor(lamp.id);
-      if (pattern == null || !_usesStoredEffect(lamp, pattern) || !lamp.reachable) {
-        continue;
-      }
-      await _paintLampPattern(lamp, pattern);
-    }
-    if (_paceNeedsPhoneTimer()) {
-      unawaited(_tickPaceChase());
-    }
-  }
-
-  Future<void> _updateStoredMotionSpeed() async {
-    for (final lamp in _connected.values) {
-      final pattern = _patternFor(lamp.id);
-      if (pattern == null || !_usesStoredEffect(lamp, pattern) || !lamp.reachable) {
-        continue;
-      }
-      if (lamp.family == ProtocolFamily.lednet) {
-        await _serializeLamp(lamp.id, () {
-          return lamp.updatePaintMotion(
-            motion: pattern.lampMotion,
-            speed: lamp.speed,
-            colors: SoftwarePatternEngine.lampPicture(
-              pattern,
-              lamp.ledCount,
-              paceColors: lamp.paceColors,
-            ),
-          );
-        });
-        continue;
-      }
-      await _paintLampPattern(lamp, pattern);
-    }
-  }
-
-  Future<void> _stopLampPaint(ConnectedLamp lamp) async {
-    if (!lamp.reachable) {
-      lamp.lampPaintActive = false;
-      return;
-    }
-    try {
-      await _serializeLamp(lamp.id, () async {
-        if (lamp.family == ProtocolFamily.lednet) {
-          await lamp.stopLedPaint();
-        } else {
-          lamp.lampPaintActive = false;
-          await lamp.setColor(lamp.color);
-        }
-      });
-    } catch (_) {
-      lamp.lampPaintActive = false;
-    }
-  }
-
-  void _ensureWatchdog() {
-    _watchdog ??= Timer.periodic(const Duration(seconds: 2), (_) {
-      _releaseStuckTicks();
-    });
-  }
-
-  void _releaseStuckTicks() {
-    final now = DateTime.now();
-    if (_paceBusy && now.difference(_paceBusySince) > const Duration(seconds: 3)) {
-      _paceBusy = false;
-    }
-    for (final session in _sessions.values) {
-      if (session.busy &&
-          session.busySince != null &&
-          now.difference(session.busySince!) > const Duration(seconds: 3)) {
-        session.busy = false;
-      }
-    }
-  }
-
-  Duration _patternInterval(
-    int speed, [
-    SoftwarePattern? pattern,
-    ConnectedLamp? lamp,
-  ]) {
-    final level = speed.clamp(0, 100);
-    final floor = lamp?.link == LampLink.wifi ? 20 : 50;
-    if (pattern == SoftwarePattern.pace || pattern == SoftwarePattern.holly) {
-      final mapped = (120 - (level * 0.7)).round();
-      return Duration(milliseconds: mapped.clamp(floor, 120));
-    }
-    final mapped = (140 - (level * 0.9)).round();
-    return Duration(milliseconds: mapped.clamp(floor, 140));
-  }
-
-  void _restartPatternTimer(String id) {
-    final lamp = _connected[id];
-    final session = _sessions[id];
-    if (lamp == null || session == null || session.pattern == null) return;
-    session.timer?.cancel();
-    session.timer = Timer.periodic(_patternInterval(lamp.speed, session.pattern, lamp), (_) {
-      unawaited(_tickPattern(id));
-    });
-  }
-
+  /// Ends the mode and returns to the steady light.
   Future<void> stopPattern() async {
-    final id = activeId;
-    if (paceChaseActive) {
-      await _stopPaceChase();
-      final lamp = activeLamp;
-      if (lamp != null) lamp.colorNeeded = true;
-      notifyListeners();
-      unawaited(_persistRemembered());
-      return;
-    }
-    if (id == null) return;
-    final lamp = _connected[id];
-    if (lamp != null && lamp.lampPaintActive) {
-      await _stopLampPaint(lamp);
-    }
-    final hadPattern = _sessions[id]?.pattern != null || _heldPatterns.containsKey(id);
-    _stopSession(id);
-    _heldPatterns.remove(id);
-    if (lamp != null && hadPattern) {
-      lamp.colorNeeded = true;
-    }
-    if (hadPattern) {
-      notifyListeners();
-      unawaited(_persistRemembered());
-    }
-  }
-
-  void _stopSession(String id) {
-    final session = _sessions[id];
-    if (session == null) return;
-    session.epoch++;
-    session.timer?.cancel();
-    session.timer = null;
-    session.engine = null;
-    session.pattern = null;
-  }
-
-  _LampSession _session(String id) => _sessions.putIfAbsent(id, _LampSession.new);
-
-  Future<void> _tickPattern(String id) async {
-    final session = _sessions[id];
-    final lamp = _connected[id];
-    if (session == null || lamp == null || !lamp.reachable || session.engine == null) {
-      return;
-    }
-    if (session.pattern == SoftwarePattern.pace) return;
-    if (session.pattern != null && _usesStoredEffect(lamp, session.pattern!)) {
-      return;
-    }
-    if (session.busy) {
-      session.pendingColor = session.engine!.next(lamp.color, paceColors: lamp.paceColors);
-      return;
-    }
-    final epoch = session.epoch;
-    final engine = session.engine;
-    session.busy = true;
-    session.busySince = DateTime.now();
-    try {
-      await _serializeLamp(id, () async {
-        if (session.epoch != epoch || engine == null || session.engine != engine) {
-          return;
-        }
-        final next = session.pendingColor ??
-            engine.next(lamp.color, paceColors: lamp.paceColors);
-        session.pendingColor = null;
-        await lamp.setColor(next, ensurePower: false, remember: false);
-      });
-    } catch (error) {
-      lastError = '${lamp.name}: $error';
-      notifyListeners();
-    } finally {
-      session.busy = false;
-      session.busySince = null;
-      final pending = session.pendingColor;
-      if (pending != null && session.epoch == epoch) {
-        session.pendingColor = null;
-        unawaited(_sendPendingPatternColor(id, pending, epoch));
-      }
-    }
-  }
-
-  Future<void> _sendPendingPatternColor(String id, RgbColor next, int epoch) async {
-    final session = _sessions[id];
-    final lamp = _connected[id];
-    if (session == null || lamp == null || !lamp.reachable || session.epoch != epoch) {
-      return;
-    }
-    session.busy = true;
-    session.busySince = DateTime.now();
-    try {
-      await _serializeLamp(id, () async {
-        if (session.epoch != epoch) return;
-        await lamp.setColor(next, ensurePower: false, remember: false);
-      });
-    } catch (error) {
-      lastError = '${lamp.name}: $error';
-      notifyListeners();
-    } finally {
-      session.busy = false;
-      session.busySince = null;
-    }
-  }
-
-  Future<void> _tickPaceChase() async {
-    if (!paceChaseActive || _paceBusy) return;
-    _paceBusy = true;
-    _paceBusySince = DateTime.now();
-    final tick = _paceTick;
-    _paceTick++;
-    try {
-      final lamps = _connected.values.toList();
-      final phoneLamps = [
-        for (final lamp in lamps)
-          if (_lampHasPace(lamp.id) &&
-              lamp.reachable &&
-              !_usesStoredEffect(lamp, SoftwarePattern.pace))
-            lamp,
-      ];
-      await Future.wait([
-        for (var index = 0; index < lamps.length; index++)
-          _tickPaceLamp(lamps, phoneLamps, index, tick),
-      ]);
-    } finally {
-      _paceBusy = false;
-    }
-  }
-
-  Future<void> _tickPaceLamp(
-    List<ConnectedLamp> lamps,
-    List<ConnectedLamp> phoneLamps,
-    int index,
-    int tick,
-  ) async {
-    final lamp = lamps[index];
-    if (!_lampHasPace(lamp.id) || !lamp.reachable) return;
-    try {
-      if (_usesStoredEffect(lamp, SoftwarePattern.pace)) {
-        if (!lamp.lampPaintActive) {
-          await _paintLampPattern(lamp, SoftwarePattern.pace);
-        }
-        return;
-      }
-      final phoneIndex = phoneLamps.indexOf(lamp);
-      await _serializeLamp(lamp.id, () async {
-        if (phoneLamps.length > 1) {
-          await lamp.setColor(
-            SoftwarePatternEngine.paceLampColor(
-              paceColors: lamp.paceColors,
-              lampIndex: phoneIndex < 0 ? index : phoneIndex,
-              tick: tick,
-            ),
-            ensurePower: false,
-            remember: false,
-          );
-        } else {
-          await lamp.setColor(
-            SoftwarePatternEngine.paceCycleColor(
-              paceColors: lamp.paceColors,
-              tick: tick,
-            ),
-            ensurePower: false,
-            remember: false,
-          );
-        }
-      });
-    } catch (error) {
-      lastError = '${lamp.name}: $error';
-    }
-  }
-
-  Future<void> _serializeLamp(String id, Future<void> Function() action) {
-    final previous = _writeChains[id] ?? Future<void>.value();
-    final gate = Completer<void>();
-    _writeChains[id] = gate.future;
-    return previous.catchError((_) {}).then((_) => action()).whenComplete(gate.complete);
-  }
-
-  Future<void> _forTargets(
-    Future<void> Function(ConnectedLamp lamp) action, {
-    bool report = true,
-  }) async {
-    final lamps = targets;
-    if (connected.isEmpty) {
-      lastError = 'Connect a garland first';
-      notifyListeners();
-      return;
-    }
-    if (lamps.isEmpty) {
-      lastError = 'Select at least one garland';
-      notifyListeners();
-      return;
-    }
-    final errors = <String>[];
-    for (final lamp in lamps) {
-      try {
-        await action(lamp);
-      } catch (error) {
-        errors.add('${lamp.name}: $error');
-      }
-    }
-    if (report) {
-      lastError = errors.isEmpty ? null : errors.join('\n');
-      notifyListeners();
-    }
+    final lamp = activeLamp;
+    if (lamp == null || lamp.pattern == null) return;
+    _setSteady(lamp);
+    await _applyLook(lamp);
   }
 
   void _rememberWifi(MagicHomeDevice device) {
@@ -1619,9 +990,6 @@ class LampRegistry extends ChangeNotifier {
     }
     final held = _connected[id];
     if (held == null) return;
-    final pattern = _sessions[id]?.pattern ?? _heldPatterns[id];
-    if (pattern != null) _heldPatterns[id] = pattern;
-    _stopSession(id);
     held.reachable = false;
     _waiting.add(id);
     _remembered[id] = _snapshot(held);
@@ -1685,11 +1053,11 @@ class LampRegistry extends ChangeNotifier {
     lamp.speed = saved.speed;
     lamp.powerOn = saved.powerOn;
     lamp.activeModeId = saved.modeId;
+    lamp.pattern = saved.pattern;
     lamp.colorOrder = saved.colorOrder;
     lamp.applyLedCountOverride(saved.ledCountOverride);
     if (saved.pattern != null) {
       lamp.colorNeeded = saved.pattern!.needsColor;
-      _heldPatterns[saved.id] = saved.pattern!;
     } else if (saved.modeId != null) {
       lamp.colorNeeded = false;
     } else {
@@ -1703,7 +1071,7 @@ class LampRegistry extends ChangeNotifier {
       _retryTimer = null;
       return;
     }
-    _retryTimer ??= Timer.periodic(const Duration(seconds: 5), (_) {
+    _retryTimer ??= Timer.periodic(const Duration(seconds: 30), (_) {
       unawaited(retryHeld());
     });
   }
@@ -1756,11 +1124,6 @@ class LampRegistry extends ChangeNotifier {
       ]);
   }
 
-  Future<void> _rememberConnected(ConnectedLamp lamp) async {
-    _remembered[lamp.id] = _snapshot(lamp);
-    await _persistRemembered();
-  }
-
   SavedLamp _snapshot(ConnectedLamp lamp) {
     return SavedLamp(
       id: lamp.id,
@@ -1775,7 +1138,7 @@ class LampRegistry extends ChangeNotifier {
       speed: lamp.speed,
       powerOn: lamp.powerOn,
       modeId: lamp.activeModeId,
-      pattern: _sessions[lamp.id]?.pattern ?? _heldPatterns[lamp.id],
+      pattern: lamp.pattern,
       colorOrder: lamp.colorOrder,
       ledCountOverride: lamp.ledCountOverride,
     );
@@ -1788,114 +1151,42 @@ class LampRegistry extends ChangeNotifier {
     await _store.save(_remembered.values.toList());
   }
 
-  bool _allRememberedBleVisible() {
+  bool _allWaitingBleHeard() {
     final pending = _remembered.values.where(
-      (lamp) =>
-          lamp.link == LampLink.bluetooth &&
-          (_waiting.contains(lamp.id) || !_connected.containsKey(lamp.id)),
+      (lamp) => lamp.link == LampLink.bluetooth && _waiting.contains(lamp.id),
     );
-    return pending.isNotEmpty &&
-        pending.every((lamp) => _visible.containsKey(lamp.id));
+    return pending.isNotEmpty && pending.every((lamp) => _heard.contains(lamp.id));
+  }
+
+  VisibleLamp _targetFor(SavedLamp saved) {
+    final bluetooth = saved.link == LampLink.bluetooth;
+    return VisibleLamp(
+      id: saved.id,
+      name: saved.name,
+      link: saved.link,
+      family: saved.family,
+      likelyLamp: true,
+      ip: bluetooth ? null : saved.ip ?? saved.id,
+      bleDevice: bluetooth && _bleSupported ? BluetoothDevice.fromId(saved.id) : null,
+    );
   }
 
   Future<void> _reconnectRemembered() async {
     if (_remembered.isEmpty || connecting) return;
-    final missing = _remembered.values
-        .where((lamp) => _waiting.contains(lamp.id) || !_connected.containsKey(lamp.id))
-        .toList();
-    if (missing.isEmpty) return;
-
-    status = missing.length == 1
-        ? 'Reconnecting to ${missing.first.name}'
+    // A garland that is off or away would block the list for a whole timeout,
+    // so only garlands heard in the last scan are tried.
+    final targets = [
+      for (final saved in _remembered.values)
+        if (_waiting.contains(saved.id) || !_connected.containsKey(saved.id))
+          if (saved.link == LampLink.wifi || _heard.contains(saved.id))
+            _visible[saved.id] ?? _targetFor(saved),
+    ];
+    if (targets.isEmpty) return;
+    status = targets.length == 1
+        ? 'Reconnecting to ${targets.first.name}'
         : 'Reconnecting to garlands';
     notifyListeners();
-
-    final targets = <VisibleLamp>[];
-    for (final saved in missing) {
-      final visible = _visible[saved.id];
-      if (visible != null) {
-        targets.add(visible);
-        continue;
-      }
-      if (saved.link == LampLink.wifi) {
-        targets.add(
-          VisibleLamp(
-            id: saved.id,
-            name: saved.name,
-            link: LampLink.wifi,
-            family: saved.family,
-            likelyLamp: true,
-            ip: saved.ip ?? saved.id,
-          ),
-        );
-        continue;
-      }
-      if (!_bleSupported) continue;
-      targets.add(
-        VisibleLamp(
-          id: saved.id,
-          name: saved.name,
-          link: LampLink.bluetooth,
-          family: saved.family,
-          likelyLamp: true,
-          bleDevice: BluetoothDevice.fromId(saved.id),
-        ),
-      );
-    }
-    if (targets.isEmpty) return;
     await connectMany(targets);
-  }
-
-  Future<void> _applySavedState(SavedLamp saved) async {
-    final lamp = _connected[saved.id];
-    if (lamp == null) return;
-    lamp.color = saved.color;
-    lamp.paceColors = List<RgbColor>.from(saved.paceColors);
-    lamp.brightness = saved.brightness;
-    lamp.white = saved.white;
-    lamp.speed = saved.speed;
-    lamp.powerOn = saved.powerOn;
-    try {
-      if (!saved.powerOn) {
-        await lamp.setPower(false);
-      } else if (saved.pattern != null) {
-        lamp.colorNeeded = saved.pattern!.needsColor;
-        _startPatternFor(saved.id, saved.pattern!);
-      } else if (saved.modeId != null) {
-        lamp.colorNeeded = false;
-        lamp.activeModeId = saved.modeId;
-        await lamp.setSpeed(saved.speed);
-        await lamp.setBrightness(saved.brightness);
-        await lamp.setMode(saved.modeId!);
-      } else if (saved.white > 0 && lamp.supportsWhite) {
-        lamp.colorNeeded = true;
-        await lamp.setWhite(saved.white);
-      } else {
-        lamp.colorNeeded = true;
-        await lamp.setColor(saved.color);
-        await lamp.setBrightness(saved.brightness);
-      }
-      lastError = null;
-    } catch (error) {
-      lastError = '${lamp.name}: $error';
-    }
-    notifyListeners();
-    await _persistRemembered();
-  }
-
-  @visibleForTesting
-  int patternIntervalMsForTest(
-    int speed,
-    SoftwarePattern pattern, {
-    bool wifi = false,
-  }) {
-    final lamp = ConnectedLamp(
-      id: 'interval',
-      name: 'interval',
-      link: wifi ? LampLink.wifi : LampLink.bluetooth,
-      family: wifi ? ProtocolFamily.magicHome : ProtocolFamily.elk,
-    );
-    return _patternInterval(speed, pattern, lamp).inMilliseconds;
   }
 
   @visibleForTesting
@@ -1920,15 +1211,15 @@ class LampRegistry extends ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
+  @override
   void dispose() {
-    for (final id in _sessions.keys.toList()) {
-      _stopSession(id);
-    }
-    _colorTimer?.cancel();
+    _disposed = true;
     _scanUiTimer?.cancel();
     _retryTimer?.cancel();
-    _paceTimer?.cancel();
-    _watchdog?.cancel();
     _adapterSub?.cancel();
     for (final link in _links.values) {
       unawaited(link.cancel());
@@ -1942,12 +1233,10 @@ class LampRegistry extends ChangeNotifier {
   }
 }
 
-class _LampSession {
-  SoftwarePattern? pattern;
-  SoftwarePatternEngine? engine;
-  Timer? timer;
-  int epoch = 0;
-  bool busy = false;
-  DateTime? busySince;
-  RgbColor? pendingColor;
+/// A part of the lamp's wanted state that still has to be sent.
+enum _Change { power, look, brightness, speed }
+
+class _Outbox {
+  final Set<_Change> pending = <_Change>{};
+  Future<void>? running;
 }

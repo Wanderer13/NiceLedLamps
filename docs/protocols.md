@@ -25,7 +25,16 @@ This order matters because the name `LEDBLE` appears in more than one family, an
 | Speed 0–100 | `7E 04 02 speed FF FF FF 00 EF` |
 | Mode | `7E 05 03 mode 03 FF FF 00 EF` |
 
-Built-in lamp effects start at `0x87`. Solid colors use the RGB color command, not modes `0x80`–`0x86`. The app uses phone modes for the shared control list.
+Built-in effects of ELK-BLEDOM start at `0x87`. Solid colors use the RGB color command, not modes `0x80`–`0x86`.
+
+MELK controllers use the same frames with their own effect numbers:
+
+| Action | Frame |
+| --- | --- |
+| Effect 0–212 | `7E 05 03 id 06 FF FF 00 EF` |
+| Scene 1–28 | `7E 05 31 id 07 FF FF 01 EF` |
+
+They have no custom palette and send no state back. Do not send the point count or pin order commands: the lamp stores them permanently.
 
 If the name contains the literal `ELK-*`, commands `0x01`, `0x03`, and `0x04` are sent encrypted: the header becomes `AA … 55`, and the frame grows from 9 to 21 bytes. Ordinary `ELK-BLEDOM` lamps do not use that encryption.
 
@@ -94,9 +103,9 @@ This unit uses the segment command set:
 | Power off | `3B 24 …` plus checksum |
 | Solid color | `E1 03 00 14 00 00 14` then 20 entries of `A1 hueSat brightness` |
 | Segment colors | the same `E1 03` frame, with a separate hue, saturation, and brightness for each segment |
-| LED paint | `E1 0D motion direction density speed 00` then packed hue/sat, value, `64`, and an LED mask |
-| State query | `EA 81 8A 8B`. Bytes 17–18 are LEDs per segment; byte 23 is the segment count |
-| Scene | `E1 01 00 brightness mode variant direction density speed 00 A1 00 00 00 count` plus palette |
+| LED paint | `E1 0D motion direction density speed 00` then packed hue/sat, value, `64`, and an LED mask. Not used since 1.4.0 |
+| State query | `EA 81 8A 8B`. Byte 6 is power (`23` on), byte 7 the kind of light (`24` color, `25` effect, `66` paint), byte 8 the effect, bytes 17–18 LEDs per segment, byte 23 the segment count |
+| Effect | `E1 01 00 brightness mode variant direction density speed 00 A1 00 00 00 count` then `A1 hueSat value` per color |
 
 Hue and saturation share two bytes: `(hue << 7) | saturation`. Brightness is 0–100. A color write needs a negotiated MTU large enough for the 95-byte frame.
 
@@ -125,12 +134,31 @@ The color-command length comes from the model byte in the state reply. Models `0
 
 The controller accepts one TCP connection. Modes match Zengge: `0x25`–`0x38`.
 
-## Phone rhythms
+## Modes
 
-Rainbow, breath, strobe, candle, fade, wave, sparkle, rush, disco, twinkle, comet, neon, pace, tree, snow, and holly run on every supported family. On lamps that only take one color, the phone sends that color on a timer set by Speed, never faster than the 50 ms Bluetooth write gap. Each lamp has its own write queue. If a tick is skipped, the latest color is sent on the next free slot. Each Bluetooth write times out after 2 seconds so a hung packet cannot freeze later mode changes. On LEDnet / IOTBT, Pace, Tree, Snow, and Holly paint each LED with `E1 0D` while motion is still, then re-send every color group with the target motion, so the effect keeps running after the phone sleeps or the app is closed. Steady, White, and phone rhythms leave paint by painting every LED still, then sending `E1 03`. Speed shortens those phone timers across the whole slider and sends the lamp motion value from the slider itself. The Devices tab lists a Wi-Fi client when ping, TCP, a refused TCP port, LLMNR, mDNS, NetBIOS, or SSDP answers, even if the neighbor table is empty.
+The phone sends one command and the lamp animates it. Nothing is streamed, so a mode cannot flicker with the Bluetooth link. The mapping is in `lib/patterns/lamp_modes.dart`.
 
-Color writes use the lamp’s color order (`RGB` by default, or `GRB`, `BGR`, and the other four). Apply that remap before HSV packing on LEDnet and MR Star. Breath, strobe, sparkle, twinkle, and pace use the selected colors. Rainbow, candle, fade, wave, rush, disco, comet, neon, tree, snow, and holly choose their own colors. Purple is sent as RGB `(180, 0, 255)`.
+| Mode | IOTBT `E1 01` mode | MELK |
+| --- | --- | --- |
+| Pace | 7, the chosen colors | effect 103 |
+| Holly | 7, red and green | effect 169 |
+| Rainbow | 3 | effect 3 |
+| Fade | 8 | effect 199 |
+| Wave | 1 | effect 83 |
+| Rush | 6 | effect 77 |
+| Breath | 9, the chosen color | scene 21 |
+| Strobe | 11, the chosen color | effect 196 |
+| Sparkle | 12, the chosen color | scene 8 |
+| Twinkle | 13, the chosen color | scene 20 |
+| Candle | 13, warm palette | scene 4 |
+| Disco | 10 | scene 10 |
+| Neon | 5 | effect 212 |
+| Comet | 17 | effect 23 |
+| Tree | 12, tree palette | scene 13 |
+| Snow | 13, snow palette | scene 23 |
 
-Pace walks the chosen color list. The default chase is green, yellow, orange, red, purple, and blue. The list can hold 2 to 12 colors. On LEDnet the app reads the LED count from the `EA 81` state reply, retries that query, and allows a manual override. Pace paints bands of the chosen colors, with a short blend at the joins, then starts flowing-water motion. If the lamp reports more than one segment and paint does not stick, the app falls back to the 20-segment `E1 03` line. Several connected single-color lamps form one line, each lamp taking the next palette color. One single-color lamp cycles the chosen colors on the whole strip, because those protocols set one color for the lamp. MR Star starts a firmware flowing chase. Magic Home stores the Pace colors as a custom pattern. Addressable Magic Home models store a moving palette on the controller.
+ELK-BLEDOM, Triones, and Magic Blue light as one piece, so they use the closest built-in fade, jump, or strobe. Magic Home stores a palette with the `51` command where a mode has its own colors. MR Star uses its numbered effects.
 
-Tree paints a green LED picture with red, gold, and warm-white ornaments and uses twinkle flicker. Snow paints a visible blue-white base with brighter white and ice-blue LEDs and uses twinkle breathe. Holly paints repeating red and green LED bands and uses flowing water. One-color lamps keep those looks as whole-strip phone rhythms. White works on every family: RGB-only strips get RGB white, and lamps with a W LED use that channel.
+Each lamp has one sender that always sends the latest wanted state. Changes made while a write is on its way are merged, with at least 150 ms between updates. A write times out after 2 seconds, shows an error, and does not hold back the next change. Bluetooth operations are queued per lamp.
+
+Color writes use the lamp’s color order (`RGB` by default, or `GRB`, `BGR`, and the other three). Apply that remap before HSV packing on LEDnet and MR Star. White works on every family: RGB-only strips get RGB white, and lamps with a W LED use that channel.
