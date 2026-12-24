@@ -59,4 +59,10 @@ class RgbColor {
     int channel(int value) => ((value * level) / 100).round().clamp(0, 255);
     return RgbColor(channel(r), channel(g), channel(b));
   }
+
+  RgbColor lerp(RgbColor other, double t) {
+    final mix = t.clamp(0.0, 1.0);
+    int channel(int from, int to) => (from + (to - from) * mix).round().clamp(0, 255);
+    return RgbColor(channel(r, other.r), channel(g, other.g), channel(b, other.b));
+  }
 }

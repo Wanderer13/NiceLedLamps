@@ -94,6 +94,8 @@ This unit uses the segment command set:
 | Power off | `3B 24 …` plus checksum |
 | Solid color | `E1 03 00 14 00 00 14` then 20 entries of `A1 hueSat brightness` |
 | Segment colors | the same `E1 03` frame, with a separate hue, saturation, and brightness for each segment |
+| LED paint | `E1 0D motion direction density speed 00` then packed hue/sat, value, `64`, and an LED mask |
+| State query | `EA 81 8A 8B`. Bytes 17–18 are LEDs per segment; byte 23 is the segment count |
 | Scene | `E1 01 00 brightness mode variant direction density speed 00 A1 00 00 00 count` plus palette |
 
 Hue and saturation share two bytes: `(hue << 7) | saturation`. Brightness is 0–100. A color write needs a negotiated MTU large enough for the 95-byte frame.
@@ -123,8 +125,10 @@ The controller accepts one TCP connection. Modes match Zengge: `0x25`–`0x38`.
 
 ## Phone rhythms
 
-Rainbow, breath, strobe, candle, fade, wave, sparkle, rush, disco, twinkle, comet, neon, and pace are not stored in the lamp. The phone sends color on a timer set by Speed, so a rhythm stops when the lamp disconnects.
+Rainbow, breath, strobe, candle, fade, wave, sparkle, rush, disco, twinkle, comet, neon, pace, tree, snow, and holly are phone modes. On lamps that only take one color, the phone sends that color on a timer set by Speed. On LEDnet / IOTBT, Pace, Tree, Snow, and Holly paint each LED with `E1 0D` and then start a lamp motion, so the effect keeps running after the phone sleeps or the app is closed. Speed now shortens those phone timers and sends a faster lamp motion value, 1.5 times the slider, capped at 100.
 
-Breath, strobe, sparkle, twinkle, and pace use the selected colors. Rainbow, candle, fade, wave, rush, disco, comet, and neon choose their own colors. Purple is sent as RGB `(180, 0, 255)`.
+Breath, strobe, sparkle, twinkle, and pace use the selected colors. Rainbow, candle, fade, wave, rush, disco, comet, neon, tree, snow, and holly choose their own colors. Purple is sent as RGB `(180, 0, 255)`.
 
-Pace walks the chosen color list. The default chase is green, yellow, orange, red, purple, and blue. The list can hold 2 to 12 colors. On LEDnet the phone writes one color per segment and shifts that pattern by one segment on each tick. The segment frame stays 20 segments even when the Bluetooth MTU is still 23; a long write carries the 95-byte packet until a larger MTU is negotiated. Several connected single-color lamps form one line, each lamp taking the next palette color. One single-color lamp cycles the chosen colors on the whole strip, because those protocols set one color for the lamp.
+Pace walks the chosen color list. The default chase is green, yellow, orange, red, purple, and blue. The list can hold 2 to 12 colors. On LEDnet the app reads the LED count from the `EA 81` state reply, paints one blended color per LED, and starts flowing-water motion. Several connected single-color lamps form one line, each lamp taking the next palette color. One single-color lamp cycles the chosen colors on the whole strip, because those protocols set one color for the lamp.
+
+Tree paints a green LED picture with red, gold, and warm-white ornaments and uses twinkle flicker. Snow paints dim white with brighter white and ice-blue LEDs and uses twinkle breathe. Holly paints repeating red and green LED bands and uses flowing water.

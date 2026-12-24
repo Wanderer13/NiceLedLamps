@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
@@ -31,8 +32,13 @@ class ConnectedLamp {
   BluetoothCharacteristic? notifyCharacteristic;
   MagicHomeClient? wifiClient;
   int segmentCount = LednetProtocol.defaultSegments;
+  int ledCount = LednetProtocol.defaultLedCount;
+  bool ledCountReady = false;
   int? activeModeId;
   int _lednetSeq = 1;
+  StreamSubscription<List<int>>? _notifySub;
+  Completer<List<int>>? _stateWait;
+  List<int>? _lastState;
 
   bool powerOn = true;
   RgbColor color = const RgbColor(255, 160, 40);
@@ -43,6 +49,7 @@ class ConnectedLamp {
   int speed = 60;
   bool colorNeeded = true;
   bool reachable = true;
+  bool lampPaintActive = false;
   DateTime _lastWrite = DateTime.fromMillisecondsSinceEpoch(0);
 
   bool get supportsWhite {
@@ -132,6 +139,104 @@ class ConnectedLamp {
         segments: count,
         seq: _nextLednetSeq(),
       ),
+    );
+  }
+
+  Future<void> listenLednetNotify() async {
+    if (family != ProtocolFamily.lednet) return;
+    final notify = notifyCharacteristic;
+    if (notify == null) return;
+    try {
+      await notify.setNotifyValue(true);
+    } catch (_) {
+      return;
+    }
+    await _notifySub?.cancel();
+    _notifySub = notify.onValueReceived.listen(_onLednetNotify);
+  }
+
+  void _onLednetNotify(List<int> value) {
+    final payload = LednetProtocol.extractStatePayload(value);
+    if (payload == null) return;
+    _lastState = payload;
+    final pending = _stateWait;
+    if (pending != null && !pending.isCompleted) {
+      pending.complete(payload);
+    }
+  }
+
+  Future<int> queryLedCount() async {
+    if (family != ProtocolFamily.lednet) return ledCount;
+    await listenLednetNotify();
+    final waiter = Completer<List<int>>();
+    _stateWait = waiter;
+    try {
+      await _writeBle(LednetProtocol.stateQuery(seq: _nextLednetSeq()));
+      final payload = await waiter.future.timeout(const Duration(seconds: 3));
+      final parsed = LednetProtocol.parseLedCount(payload);
+      if (parsed != null) {
+        ledCount = parsed;
+        ledCountReady = true;
+      }
+    } catch (_) {
+      final cached = _lastState;
+      final parsed = cached == null ? null : LednetProtocol.parseLedCount(cached);
+      if (parsed != null) {
+        ledCount = parsed;
+        ledCountReady = true;
+      }
+    } finally {
+      if (identical(_stateWait, waiter)) _stateWait = null;
+    }
+    return ledCount;
+  }
+
+  Future<void> paintLedPicture(
+    List<RgbColor> colors, {
+    required int motion,
+    int speed = 60,
+  }) async {
+    if (family != ProtocolFamily.lednet) {
+      if (colors.isEmpty) return;
+      await setColor(colors.first, ensurePower: false, remember: false);
+      return;
+    }
+    powerOn = true;
+    activeModeId = null;
+    if (!ledCountReady) {
+      await queryLedCount();
+    }
+    final picture = colors.isEmpty
+        ? List<RgbColor>.filled(ledCount, color)
+        : [
+            for (var i = 0; i < ledCount; i++) colors[i % colors.length],
+          ];
+    final groups = LednetProtocol.groupPaintLeds(picture);
+    final motionSpeed = lampMotionSpeed(speed);
+    for (final group in groups) {
+      await _writeBle(
+        LednetProtocol.paint(
+          leds: group.leds,
+          ledCount: ledCount,
+          r: group.color.r,
+          g: group.color.g,
+          b: group.color.b,
+          brightness: brightness,
+          motion: motion,
+          speed: motionSpeed,
+          seq: _nextLednetSeq(),
+        ),
+      );
+    }
+    lampPaintActive = motion != LednetProtocol.paintStill;
+  }
+
+  Future<void> stopLedPaint() async {
+    if (family != ProtocolFamily.lednet) return;
+    await paintLedPicture(
+      List<RgbColor>.filled(ledCount, color),
+      motion: LednetProtocol.paintStill,
+      speed: speed,
     );
   }
 
@@ -258,6 +363,13 @@ class ConnectedLamp {
   }
 
   Future<void> disconnect() async {
+    await _notifySub?.cancel();
+    _notifySub = null;
+    final pending = _stateWait;
+    if (pending != null && !pending.isCompleted) {
+      pending.completeError(StateError('Lamp disconnected'));
+    }
+    _stateWait = null;
     final notify = notifyCharacteristic;
     if (notify != null) {
       try {
@@ -312,6 +424,10 @@ class ConnectedLamp {
 
   int _scaledWhite() => ((white * brightness) / 100).round().clamp(0, 255);
 
+  static int lampMotionSpeed(int speed) {
+    return ((speed.clamp(0, 100) * 1.5).round()).clamp(1, 100);
+  }
+
   Future<void> _writeWifi(Uint8List frame) async {
     final client = wifiClient;
     if (client == null) throw StateError('Wi-Fi lamp is not connected');
@@ -323,7 +439,11 @@ class ConnectedLamp {
     if (family != ProtocolFamily.lednet) return;
     final device = bleDevice;
     if (device == null) return;
-    final needed = LednetProtocol.frameLengthForSegments(segmentCount) + 3;
+    final needed = max(
+          LednetProtocol.frameLengthForSegments(segmentCount),
+          LednetProtocol.frameLengthForPaint(ledCount),
+        ) +
+        3;
     if (device.mtuNow >= needed) return;
     try {
       await device.requestMtu(512);
@@ -446,16 +566,10 @@ class BleLampConnector {
       ..segmentCount = LednetProtocol.defaultSegments;
 
     if (family == ProtocolFamily.lednet) {
-      await lamp.ensureLednetMtu();
       lamp.notifyCharacteristic = _findCharacteristic(services, LednetProtocol.notifyUuid);
-      final notify = lamp.notifyCharacteristic;
-      if (notify != null) {
-        try {
-          await notify.setNotifyValue(true);
-        } catch (_) {
-          // Commands still work when notifications are unavailable.
-        }
-      }
+      await lamp.listenLednetNotify();
+      await lamp.queryLedCount();
+      await lamp.ensureLednetMtu();
     }
 
     return lamp;

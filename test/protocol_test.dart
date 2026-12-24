@@ -202,6 +202,12 @@ void main() {
     expect(SoftwarePattern.pace.needsColor, isTrue);
     expect(SoftwarePattern.pace.usesSegments, isTrue);
     expect(visiblePatterns, contains(SoftwarePattern.wave));
+    expect(SoftwarePattern.tree.needsColor, isFalse);
+    expect(SoftwarePattern.snow.needsColor, isFalse);
+    expect(SoftwarePattern.holly.needsColor, isFalse);
+    expect(SoftwarePattern.tree.usesLampPaint, isTrue);
+    expect(SoftwarePattern.snow.lampMotion, LednetProtocol.paintTwinkleBreathe);
+    expect(SoftwarePattern.holly.lampMotion, LednetProtocol.paintFlowingWater);
     expect(visiblePatterns, containsAll([
       SoftwarePattern.rush,
       SoftwarePattern.disco,
@@ -209,6 +215,9 @@ void main() {
       SoftwarePattern.comet,
       SoftwarePattern.neon,
       SoftwarePattern.pace,
+      SoftwarePattern.tree,
+      SoftwarePattern.snow,
+      SoftwarePattern.holly,
     ]));
   });
 
@@ -280,6 +289,71 @@ void main() {
     );
     final mtuFrame = LednetProtocol.segmentColors(line, brightness: 100, segments: 20);
     expect(mtuFrame.length, 95);
+
+    final ledLine = SoftwarePatternEngine.paceLedLine(
+      6,
+      paceColors: const [
+        RgbColor(0, 255, 0),
+        RgbColor(0, 0, 255),
+      ],
+    );
+    expect(ledLine, hasLength(6));
+    expect(ledLine.first.hex, '#00FF00');
+    expect(ledLine[3].hex, '#0000FF');
+    expect(ledLine[1].hex, isNot('#00FF00'));
+    expect(ledLine[1].hex, isNot('#0000FF'));
+  });
+
+  test('LEDnet paint, state query, and LED count parse', () {
+    final query = LednetProtocol.stateQuery(seq: 2);
+    expect(query.sublist(0, 8), [0x00, 0x02, 0x80, 0x00, 0x00, 0x04, 0x05, 0x0A]);
+    expect(query.sublist(8), [0xEA, 0x81, 0x8A, 0x8B]);
+
+    final state = List<int>.filled(24, 0);
+    state[0] = 0xEA;
+    state[1] = 0x81;
+    state[17] = 0x00;
+    state[18] = 60;
+    state[23] = 2;
+    expect(LednetProtocol.parseLedCount(state), 120);
+    expect(
+      LednetProtocol.extractStatePayload([0x00, 0x01, 0x80, ...state])!.sublist(0, 2),
+      [0xEA, 0x81],
+    );
+
+    final paint = LednetProtocol.paint(
+      leds: const [1, 2],
+      ledCount: 8,
+      r: 0,
+      g: 255,
+      b: 0,
+      brightness: 100,
+      motion: LednetProtocol.paintFlowingWater,
+      speed: 80,
+    );
+    expect(paint.sublist(7, 10), [0x0A, 0xE1, 0x0D]);
+    expect(paint[10], LednetProtocol.paintFlowingWater);
+    expect(paint[13], 80);
+    expect(paint.last, 0xC0);
+
+    final tree = SoftwarePatternEngine.treeLedPicture(14);
+    expect(tree.first.hex, SoftwarePatternEngine.treeRed.hex);
+    expect(tree[1].hex, SoftwarePatternEngine.treeGreen.hex);
+    final snow = SoftwarePatternEngine.snowLedPicture(8);
+    expect(snow.first.hex, SoftwarePatternEngine.snowWhite.hex);
+    final holly = SoftwarePatternEngine.hollyLedPicture(6);
+    expect(holly.map((color) => color.hex), [
+      SoftwarePatternEngine.hollyRed.hex,
+      SoftwarePatternEngine.hollyRed.hex,
+      SoftwarePatternEngine.hollyRed.hex,
+      SoftwarePatternEngine.hollyGreen.hex,
+      SoftwarePatternEngine.hollyGreen.hex,
+      SoftwarePatternEngine.hollyGreen.hex,
+    ]);
+    expect(
+      LednetProtocol.groupPaintLeds(holly).length,
+      2,
+    );
   });
 
   test('visible phone rhythms are grouped into calm and fun', () {

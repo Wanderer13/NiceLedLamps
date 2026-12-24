@@ -12,6 +12,16 @@ class LampKeepAlive {
   static int _lastCount = -1;
   static bool showStatusIcon = true;
   static bool _loaded = false;
+  static void Function()? onHeartbeat;
+
+  static void listen(void Function() heartbeat) {
+    onHeartbeat = heartbeat;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'heartbeat') {
+        onHeartbeat?.call();
+      }
+    });
+  }
 
   static Future<void> load() async {
     showStatusIcon = await AppSettings.showStatusIcon();

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -27,6 +28,14 @@ class LednetProtocol {
   static const String writeUuid = 'ff01';
   static const String notifyUuid = 'ff02';
   static const int defaultSegments = 20;
+  static const int defaultLedCount = 60;
+  static const int paintStill = 0;
+  static const int paintFlowingWater = 1;
+  static const int paintTwinkleFlicker = 3;
+  static const int paintTwinkleBreathe = 4;
+  static const int paintDirection = 1;
+  static const int paintDensity = 80;
+  static const int paintMaxLeds = (254 - 11) * 8;
 
   static bool isLednetName(String? name) {
     final upper = (name ?? '').trim().toUpperCase();
@@ -112,6 +121,101 @@ class LednetProtocol {
     return wrap(payload, seq: seq);
   }
 
+  static Uint8List stateQuery({int seq = 0}) {
+    return wrap(const [0xEA, 0x81, 0x8A, 0x8B], family: 0x0A, seq: seq);
+  }
+
+  static List<int>? extractStatePayload(List<int> raw) {
+    if (raw.isEmpty) return null;
+    if (raw.first == 0x7B) {
+      try {
+        final decoded = jsonDecode(utf8.decode(raw));
+        if (decoded is Map && decoded['payload'] is String) {
+          return extractStatePayload(_hexBytes(decoded['payload'] as String));
+        }
+      } catch (_) {
+        // Fall through to a raw EA 81 search.
+      }
+    }
+    for (var i = 0; i + 1 < raw.length; i++) {
+      if (raw[i] == 0xEA && raw[i + 1] == 0x81) {
+        return raw.sublist(i);
+      }
+    }
+    return null;
+  }
+
+  static int? parseLedCount(List<int> data) {
+    if (data.length < 19 || data[0] != 0xEA || data[1] != 0x81) return null;
+    final perSegment = ((data[17] & 0xFF) << 8) | (data[18] & 0xFF);
+    if (perSegment <= 0) return null;
+    final segments = data.length > 23 ? (data[23] & 0xFF) : 1;
+    final total = perSegment * (segments <= 0 ? 1 : segments);
+    return total.clamp(1, paintMaxLeds);
+  }
+
+  static Uint8List paint({
+    required List<int> leds,
+    required int ledCount,
+    required int r,
+    required int g,
+    required int b,
+    int brightness = 100,
+    int motion = paintStill,
+    int direction = paintDirection,
+    int density = paintDensity,
+    int speed = 100,
+    int seq = 0,
+  }) {
+    final count = ledCount.clamp(1, paintMaxLeds);
+    final hsv = _rgbToHsv(r, g, b);
+    final packed = packHueSaturation(hsv.hue, hsv.saturation);
+    final level = max(1, min(100, ((brightness.clamp(0, 100) * hsv.value) / 100).round()));
+    final mask = Uint8List((count + 7) ~/ 8);
+    for (final led in leds) {
+      if (led < 1 || led > count) continue;
+      mask[(led - 1) ~/ 8] |= 0x80 >> ((led - 1) % 8);
+    }
+    final payload = <int>[
+      0xE1,
+      0x0D,
+      motion.clamp(0, 8),
+      direction.clamp(1, 2),
+      density.clamp(1, 100),
+      speed.clamp(1, 100),
+      0x00,
+      packed.hi,
+      packed.lo,
+      level,
+      0x64,
+      ...mask,
+    ];
+    return wrap(payload, family: 0x0A, seq: seq);
+  }
+
+  static List<({RgbColor color, List<int> leds})> groupPaintLeds(
+    List<RgbColor> colors,
+  ) {
+    final groups = <String, ({RgbColor color, List<int> leds})>{};
+    for (var i = 0; i < colors.length; i++) {
+      final color = colors[i];
+      final hsv = _rgbToHsv(color.r, color.g, color.b);
+      final key = '${hsv.hue}:${hsv.saturation}:${hsv.value}';
+      final existing = groups[key];
+      if (existing == null) {
+        groups[key] = (color: color, leds: [i + 1]);
+      } else {
+        existing.leds.add(i + 1);
+      }
+    }
+    return groups.values.toList();
+  }
+
+  static int frameLengthForPaint(int ledCount) {
+    final count = ledCount.clamp(1, paintMaxLeds);
+    return 8 + 11 + ((count + 7) ~/ 8);
+  }
+
   static Uint8List scene(
     int modeId, {
     int speed = 80,
@@ -170,6 +274,15 @@ class LednetProtocol {
       sum = (sum + byte) & 0xFF;
     }
     return sum;
+  }
+
+  static List<int> _hexBytes(String hex) {
+    final cleaned = hex.replaceAll(RegExp(r'[^0-9A-Fa-f]'), '');
+    final bytes = <int>[];
+    for (var i = 0; i + 1 < cleaned.length; i += 2) {
+      bytes.add(int.parse(cleaned.substring(i, i + 2), radix: 16));
+    }
+    return bytes;
   }
 
   static ({int hue, int saturation, int value}) _rgbToHsv(int r, int g, int b) {

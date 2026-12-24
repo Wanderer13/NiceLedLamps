@@ -9,32 +9,62 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.plugin.common.MethodChannel
 
 class LampKeepAliveService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastCount = 1
+    private val heartbeat = object : Runnable {
+        override fun run() {
+            pingFlutter()
+            handler.postDelayed(this, 1000)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             isRunning = false
+            handler.removeCallbacks(heartbeat)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
         isRunning = true
-        val count = intent?.getIntExtra(EXTRA_COUNT, 1) ?: 1
-        startInForeground(count.coerceAtLeast(1))
+        lastCount = (intent?.getIntExtra(EXTRA_COUNT, lastCount) ?: lastCount).coerceAtLeast(1)
+        startInForeground(lastCount)
         acquireWakeLock()
-        return START_NOT_STICKY
+        handler.removeCallbacks(heartbeat)
+        handler.post(heartbeat)
+        return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (isRunning) {
+            start(applicationContext, lastCount)
+        }
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
         isRunning = false
+        handler.removeCallbacks(heartbeat)
         releaseWakeLock()
         super.onDestroy()
+    }
+
+    private fun pingFlutter() {
+        val engine = FlutterEngineCache.getInstance().get(MainActivity.ENGINE_ID) ?: return
+        engine.lifecycleChannel.appIsResumed()
+        MethodChannel(engine.dartExecutor.binaryMessenger, "niceledlamps/keep_alive")
+            .invokeMethod("heartbeat", null)
     }
 
     private fun startInForeground(count: Int) {

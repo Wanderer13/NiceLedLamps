@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import '../protocol/lamp_models.dart';
+import '../protocol/lednet_protocol.dart';
 
 enum SoftwarePattern {
   rainbow,
@@ -18,6 +19,9 @@ enum SoftwarePattern {
   comet,
   neon,
   pace,
+  tree,
+  snow,
+  holly,
 }
 
 class RhythmCategory {
@@ -41,6 +45,9 @@ const List<SoftwarePattern> visiblePatterns = [
   SoftwarePattern.comet,
   SoftwarePattern.neon,
   SoftwarePattern.pace,
+  SoftwarePattern.tree,
+  SoftwarePattern.snow,
+  SoftwarePattern.holly,
 ];
 
 const List<RhythmCategory> phoneRhythmCategories = [
@@ -60,6 +67,9 @@ const List<RhythmCategory> phoneRhythmCategories = [
     SoftwarePattern.comet,
     SoftwarePattern.neon,
     SoftwarePattern.pace,
+    SoftwarePattern.tree,
+    SoftwarePattern.snow,
+    SoftwarePattern.holly,
   ]),
 ];
 
@@ -96,6 +106,12 @@ extension SoftwarePatternLabel on SoftwarePattern {
         return 'Neon';
       case SoftwarePattern.pace:
         return 'Pace';
+      case SoftwarePattern.tree:
+        return 'Tree';
+      case SoftwarePattern.snow:
+        return 'Snow';
+      case SoftwarePattern.holly:
+        return 'Holly';
     }
   }
 
@@ -117,11 +133,66 @@ extension SoftwarePatternLabel on SoftwarePattern {
       case SoftwarePattern.disco:
       case SoftwarePattern.comet:
       case SoftwarePattern.neon:
+      case SoftwarePattern.tree:
+      case SoftwarePattern.snow:
+      case SoftwarePattern.holly:
         return false;
     }
   }
 
   bool get usesSegments => this == SoftwarePattern.pace;
+
+  bool get usesLampPaint {
+    switch (this) {
+      case SoftwarePattern.pace:
+      case SoftwarePattern.tree:
+      case SoftwarePattern.snow:
+      case SoftwarePattern.holly:
+        return true;
+      case SoftwarePattern.rainbow:
+      case SoftwarePattern.breath:
+      case SoftwarePattern.strobe:
+      case SoftwarePattern.candle:
+      case SoftwarePattern.fade:
+      case SoftwarePattern.wave:
+      case SoftwarePattern.sparkle:
+      case SoftwarePattern.heartbeat:
+      case SoftwarePattern.chase:
+      case SoftwarePattern.rush:
+      case SoftwarePattern.disco:
+      case SoftwarePattern.twinkle:
+      case SoftwarePattern.comet:
+      case SoftwarePattern.neon:
+        return false;
+    }
+  }
+
+  int get lampMotion {
+    switch (this) {
+      case SoftwarePattern.pace:
+      case SoftwarePattern.holly:
+        return LednetProtocol.paintFlowingWater;
+      case SoftwarePattern.tree:
+        return LednetProtocol.paintTwinkleFlicker;
+      case SoftwarePattern.snow:
+        return LednetProtocol.paintTwinkleBreathe;
+      case SoftwarePattern.rainbow:
+      case SoftwarePattern.breath:
+      case SoftwarePattern.strobe:
+      case SoftwarePattern.candle:
+      case SoftwarePattern.fade:
+      case SoftwarePattern.wave:
+      case SoftwarePattern.sparkle:
+      case SoftwarePattern.heartbeat:
+      case SoftwarePattern.chase:
+      case SoftwarePattern.rush:
+      case SoftwarePattern.disco:
+      case SoftwarePattern.twinkle:
+      case SoftwarePattern.comet:
+      case SoftwarePattern.neon:
+        return LednetProtocol.paintStill;
+    }
+  }
 }
 
 class SoftwarePatternEngine {
@@ -148,6 +219,20 @@ class SoftwarePatternEngine {
     RgbColor(255, 0, 255),
     RgbColor(255, 80, 0),
   ];
+
+  static const RgbColor treeGreen = RgbColor(0, 140, 28);
+  static const RgbColor treeRed = RgbColor(220, 16, 24);
+  static const RgbColor treeGold = RgbColor(255, 196, 40);
+  static const RgbColor treeWhite = RgbColor(255, 236, 200);
+  static const RgbColor snowDim = RgbColor(40, 56, 80);
+  static const RgbColor snowWhite = RgbColor(230, 240, 255);
+  static const RgbColor snowIce = RgbColor(120, 190, 255);
+  static const RgbColor hollyRed = RgbColor(220, 16, 24);
+  static const RgbColor hollyGreen = RgbColor(0, 150, 36);
+
+  static const List<RgbColor> treeColors = [treeGreen, treeRed, treeGold, treeWhite];
+  static const List<RgbColor> snowColors = [snowDim, snowWhite, snowIce];
+  static const List<RgbColor> hollyColors = [hollyRed, hollyGreen];
 
   static const int minPaceColors = 2;
   static const int maxPaceColors = 12;
@@ -178,6 +263,94 @@ class SoftwarePatternEngine {
     ];
   }
 
+  static List<RgbColor> paceLedLine(
+    int ledCount, {
+    List<RgbColor>? paceColors,
+  }) {
+    final size = ledCount.clamp(1, LednetProtocol.paintMaxLeds);
+    final palette = pacePalette(paceColors);
+    if (palette.length == 1) {
+      return List<RgbColor>.filled(size, palette.first);
+    }
+    return [
+      for (var i = 0; i < size; i++) _paceLedColor(palette, i, size),
+    ];
+  }
+
+  static RgbColor _paceLedColor(List<RgbColor> palette, int index, int size) {
+    final pos = (index / size) * palette.length;
+    final slot = pos.floor() % palette.length;
+    final next = (slot + 1) % palette.length;
+    return palette[slot].lerp(palette[next], pos - pos.floor());
+  }
+
+  static List<RgbColor> lampPicture(
+    SoftwarePattern pattern,
+    int ledCount, {
+    List<RgbColor>? paceColors,
+  }) {
+    switch (pattern) {
+      case SoftwarePattern.pace:
+        return paceLedLine(ledCount, paceColors: paceColors);
+      case SoftwarePattern.tree:
+        return treeLedPicture(ledCount);
+      case SoftwarePattern.snow:
+        return snowLedPicture(ledCount);
+      case SoftwarePattern.holly:
+        return hollyLedPicture(ledCount);
+      case SoftwarePattern.rainbow:
+      case SoftwarePattern.breath:
+      case SoftwarePattern.strobe:
+      case SoftwarePattern.candle:
+      case SoftwarePattern.fade:
+      case SoftwarePattern.wave:
+      case SoftwarePattern.sparkle:
+      case SoftwarePattern.heartbeat:
+      case SoftwarePattern.chase:
+      case SoftwarePattern.rush:
+      case SoftwarePattern.disco:
+      case SoftwarePattern.twinkle:
+      case SoftwarePattern.comet:
+      case SoftwarePattern.neon:
+        return paceLedLine(ledCount, paceColors: paceColors);
+    }
+  }
+
+  static List<RgbColor> treeLedPicture(int ledCount) {
+    final size = ledCount.clamp(1, LednetProtocol.paintMaxLeds);
+    return [
+      for (var i = 0; i < size; i++)
+        if (i % 7 == 0)
+          treeRed
+        else if (i % 11 == 0)
+          treeGold
+        else if (i % 13 == 0)
+          treeWhite
+        else
+          treeGreen,
+    ];
+  }
+
+  static List<RgbColor> snowLedPicture(int ledCount) {
+    final size = ledCount.clamp(1, LednetProtocol.paintMaxLeds);
+    return [
+      for (var i = 0; i < size; i++)
+        if (i % 5 == 0)
+          snowWhite
+        else if (i % 7 == 0)
+          snowIce
+        else
+          snowDim,
+    ];
+  }
+
+  static List<RgbColor> hollyLedPicture(int ledCount) {
+    final size = ledCount.clamp(1, LednetProtocol.paintMaxLeds);
+    return [
+      for (var i = 0; i < size; i++) (i ~/ 3).isEven ? hollyRed : hollyGreen,
+    ];
+  }
+
   static RgbColor paceLampColor({
     required List<RgbColor>? paceColors,
     required int lampIndex,
@@ -193,6 +366,13 @@ class SoftwarePatternEngine {
   }) {
     final palette = pacePalette(paceColors);
     return palette[tick % palette.length];
+  }
+
+  static RgbColor hollyLampColor({
+    required int lampIndex,
+    required int tick,
+  }) {
+    return hollyColors[(lampIndex + tick) % hollyColors.length];
   }
 
   RgbColor next(RgbColor base, {List<RgbColor>? paceColors}) {
@@ -239,6 +419,17 @@ class SoftwarePatternEngine {
         return _neonColors[(_tick ~/ 3) % _neonColors.length];
       case SoftwarePattern.pace:
         return paceCycleColor(paceColors: paceColors, tick: _tick - 1);
+      case SoftwarePattern.tree:
+        if (_random.nextInt(4) == 0) {
+          return treeColors[1 + _random.nextInt(3)];
+        }
+        return _random.nextBool() ? treeGreen : treeGreen.scaled(35 + _random.nextInt(40));
+      case SoftwarePattern.snow:
+        if (_random.nextInt(3) == 0) return snowWhite;
+        if (_random.nextInt(4) == 0) return snowIce;
+        return snowDim.scaled(40 + _random.nextInt(40));
+      case SoftwarePattern.holly:
+        return hollyColors[_tick % hollyColors.length];
     }
   }
 

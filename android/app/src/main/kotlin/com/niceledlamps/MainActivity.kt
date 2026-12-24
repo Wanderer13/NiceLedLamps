@@ -52,6 +52,12 @@ class MainActivity : FlutterActivity() {
         keepEngineAwake()
     }
 
+    override fun onDestroy() {
+        keepEngineAwake()
+        releaseMulticastLock()
+        super.onDestroy()
+    }
+
     private fun keepEngineAwake() {
         if (!LampKeepAliveService.isRunning) return
         flutterEngine?.lifecycleChannel?.appIsResumed()
@@ -645,11 +651,6 @@ class MainActivity : FlutterActivity() {
             lock.release()
         }
         multicastLock = null
-    }
-
-    override fun onDestroy() {
-        releaseMulticastLock()
-        super.onDestroy()
     }
 
     private fun requestBatteryExemptionOnce() {

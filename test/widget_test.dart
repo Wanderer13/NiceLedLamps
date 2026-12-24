@@ -137,6 +137,11 @@ void main() {
     expect(find.text('Rush'), findsOneWidget);
     expect(find.text('Disco'), findsOneWidget);
     expect(find.text('Pace'), findsOneWidget);
+    await tester.ensureVisible(find.text('Holly'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tree'), findsOneWidget);
+    expect(find.text('Snow'), findsOneWidget);
+    expect(find.text('Holly'), findsOneWidget);
     expect(find.text('Lamp rhythms'), findsNothing);
     expect(find.text('More options'), findsNothing);
     expect(find.text('Brightness 100%'), findsOneWidget);
@@ -193,6 +198,16 @@ void main() {
       find.text('Pace paints a moving color line across the connected garlands.'),
       findsOneWidget,
     );
+    registry.selectLamp('lamp-c');
+    await tester.pump();
+    registry.startPattern(SoftwarePattern.pace);
+    await tester.pump();
+    expect(
+      find.text('Pace walks the chosen colors LED by LED along this garland.'),
+      findsOneWidget,
+    );
+    registry.selectLamp('lamp-b');
+    await tester.pump();
     expect(find.text('Color 1'), findsOneWidget);
     expect(find.text('Color 4'), findsOneWidget);
     expect(find.text('Add color'), findsOneWidget);

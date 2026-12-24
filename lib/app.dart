@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'ble/keep_alive.dart';
 import 'ble/lamp_registry.dart';
 import 'ui/home_shell.dart';
 
@@ -25,12 +26,19 @@ class _LedAppState extends State<LedApp> with WidgetsBindingObserver {
     _ownsRegistry = widget.registry == null;
     _registry = widget.registry ?? LampRegistry();
     WidgetsBinding.instance.addObserver(this);
+    LampKeepAlive.listen(_registry.handleKeepAliveHeartbeat);
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_registry.handleAppResumed());
+      return;
+    }
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _registry.handleAppBackgrounded();
     }
   }
 

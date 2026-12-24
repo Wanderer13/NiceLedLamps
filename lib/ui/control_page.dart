@@ -143,6 +143,27 @@ class ControlPanel extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
+        if (registry.activePattern == SoftwarePattern.tree) ...[
+          Text(
+            'Tree twinkles green, red, gold, and warm white. Speed sets how fast the lights blink.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (registry.activePattern == SoftwarePattern.snow) ...[
+          Text(
+            'Snow sparkles white and ice blue. Speed sets the sparkle rate.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+        ],
+        if (registry.activePattern == SoftwarePattern.holly) ...[
+          Text(
+            'Holly runs red and green along the strip. Speed sets how fast the colors move.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+        ],
         if (showColor) ...[
           const SizedBox(height: 8),
           Text(
