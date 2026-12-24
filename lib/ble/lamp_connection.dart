@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import '../patterns/lamp_modes.dart';
+import '../patterns/mode_settings.dart';
+import '../patterns/own_mode.dart';
 import '../patterns/software_patterns.dart';
 import '../protocol/elk_protocol.dart';
 import '../protocol/lamp_models.dart';
@@ -44,9 +46,16 @@ class ConnectedLamp {
 
   /// The mode the lamp is playing, or should play once it is reachable again.
   SoftwarePattern? pattern;
+
+  /// The mode made in the app that plays instead of [pattern].
+  OwnMode? own;
   bool? _lampOn;
   bool _painted = false;
+
+  /// The still picture the lamp already holds.
+  String? _paintedPicture;
   int? _sentElkSpeed;
+  bool? _sentReverse;
   int _lednetSeq = 1;
   StreamSubscription<List<int>>? _notifySub;
   Completer<List<int>>? _stateWait;
@@ -56,7 +65,12 @@ class ConnectedLamp {
   bool powerOn = true;
   RgbColor color = const RgbColor(255, 160, 40);
   List<RgbColor> paceColors = List<RgbColor>.from(SoftwarePatternEngine.defaultPaceColors);
-  int paceSlot = 0;
+
+  /// Settings kept for each mode. The null key is the steady light.
+  Map<SoftwarePattern?, ModeSettings> modes = {};
+
+  /// The color being edited in the active mode.
+  int colorSlot = 0;
   int brightness = 100;
   int white = 0;
   int speed = 60;
@@ -79,9 +93,52 @@ class ConnectedLamp {
 
   /// ELK effects take brightness in a separate command.
   bool get lookSetsBrightness =>
-      family != ProtocolFamily.elk || (pattern == null && activeModeId == null);
+      family != ProtocolFamily.elk || !_animated;
+
+  bool get _animated => pattern != null || activeModeId != null || own != null;
 
   bool usesColor(SoftwarePattern pattern) => lampUsesColor(family, pattern, melk: isMelk);
+
+  /// The colors of [pattern] on this lamp: its own, or the usual ones.
+  List<RgbColor> colorsFor(SoftwarePattern pattern) {
+    if (pattern == SoftwarePattern.pace) return SoftwarePatternEngine.pacePalette(paceColors);
+    return modes[pattern]?.colors ?? defaultModeColors(pattern, color: color);
+  }
+
+  void setColorsFor(SoftwarePattern pattern, List<RgbColor> colors) {
+    if (pattern == SoftwarePattern.pace) {
+      paceColors = colors;
+    } else {
+      modes[pattern] = (modes[pattern] ?? const ModeSettings()).copyWith(colors: colors);
+    }
+  }
+
+  PaletteEffect? _magicHomePalette(
+    SoftwarePattern pattern,
+    ModeSettings set,
+    List<RgbColor> colors,
+  ) {
+    final effect = paletteEffectFor(
+      pattern,
+      colors,
+      // The numbered modes ignore these settings, so a palette carries them.
+      custom: set.colors != null || set.brightness != null || set.step != null,
+    );
+    if (effect == null) return null;
+    return PaletteEffect(set.step ?? effect.step, effect.palette);
+  }
+
+  /// The colors sent for [pattern], or null when the lamp uses its own.
+  List<RgbColor>? sentPalette(SoftwarePattern pattern) {
+    return switch (family) {
+      ProtocolFamily.lednet => segmentEffectFor(pattern, colorsFor(pattern)).palette,
+      ProtocolFamily.magicHome => _magicHomePalette(
+        pattern,
+        modes[pattern] ?? const ModeSettings(),
+        colorsFor(pattern),
+      )?.palette,      _ => null,
+    };
+  }
 
   bool get hasWhiteChannel {
     return family == ProtocolFamily.triones ||
@@ -118,6 +175,7 @@ class ConnectedLamp {
 
   Future<void> setPower(bool on) async {
     powerOn = on;
+    _paintedPicture = null;
     switch (family) {
       case ProtocolFamily.elk:
         await _writeBle(ElkProtocol.power(on));
@@ -145,16 +203,85 @@ class ConnectedLamp {
   /// Starts a mode. The lamp animates it, so this is sent once.
   Future<void> playPattern(SoftwarePattern next) async {
     pattern = next;
+    own = null;
+    await _playAnimation(next, modes[next] ?? const ModeSettings(), colorsFor(next));
+  }
+
+  /// Starts a mode made in the app.
+  Future<void> playOwn(OwnMode mode) async {
+    own = mode;
+    pattern = null;
+    if (mode.isPicture) {
+      await _paintPicture(mode);
+      return;
+    }
+    await _playAnimation(
+      mode.base,
+      mode.settings,
+      mode.settings.colors ?? defaultModeColors(mode.base, color: color),
+    );
+  }
+
+  /// Paints every LED while the picture stands still and then starts the motion.
+  /// Starting it earlier would move the strip before the last color is there.
+  Future<void> _paintPicture(OwnMode mode) async {
+    if (family != ProtocolFamily.lednet) {
+      throw StateError('This lamp cannot color single LEDs');
+    }
+    activeModeId = null;
+    powerOn = true;
+    final groups = LednetProtocol.groupPaintLeds([
+      for (final color in mode.picture(ledCount)) wireColor(color),
+    ]);
+    Future<void> paint(LedMotion motion) async {
+      for (final group in groups) {
+        await _writeBle(
+          LednetProtocol.paint(
+            leds: group.leds,
+            ledCount: ledCount,
+            r: group.color.r,
+            g: group.color.g,
+            b: group.color.b,
+            brightness: brightness,
+            motion: motion.code,
+            direction: mode.settings.reverse == true ? 2 : 1,
+            speed: speed,
+            seq: _nextLednetSeq(),
+          ),
+        );
+      }
+    }
+
+    await _ensureLednetOn();
+    final still = '$ledCount $brightness ${[
+      for (final group in groups) '${group.color.hex}${group.leds}',
+    ]}';
+    _painted = true;
+    if (_paintedPicture != still || mode.motion == LedMotion.still) {
+      _paintedPicture = null;
+      await paint(LedMotion.still);
+      _paintedPicture = still;
+    }
+    if (mode.motion != LedMotion.still) await paint(mode.motion);
+  }
+
+  Future<void> _playAnimation(
+    SoftwarePattern next,
+    ModeSettings set,
+    List<RgbColor> colors,
+  ) async {
     activeModeId = null;
     powerOn = true;
     switch (family) {
       case ProtocolFamily.lednet:
-        final effect = segmentEffectFor(next, color: color, paceColors: paceColors);
+        final effect = segmentEffectFor(next, colors);
         await _ensureLednetOn();
         await _writeBle(
           LednetProtocol.effect(
             performMode: effect.performMode,
-            otherMode: effect.otherMode,
+            otherMode: set.style ?? effect.otherMode,
+            direction: set.reverse == true ? 2 : 1,
+            density: set.density ?? 100,
             palette: [for (final color in effect.palette) wireColor(color)],
             speed: speed,
             brightness: brightness,
@@ -162,6 +289,7 @@ class ConnectedLamp {
           ),
         );
         _painted = false;
+        _paintedPicture = null;
       case ProtocolFamily.elk:
         await _writeElkSpeed();
         if (isMelk) {
@@ -172,16 +300,18 @@ class ConnectedLamp {
                 : ElkProtocol.melkEffect(effect.id),
           );
         } else {
-          await _writeBle(ElkProtocol.mode(elkModeFor(next, color)));
+          await _writeBle(ElkProtocol.mode(elkModeFor(next, colors.first)));
         }
       case ProtocolFamily.triones:
       case ProtocolFamily.magicBlue:
-        await _writeBle(ZenggeBleProtocol.mode(zenggeModeFor(next, color), speed));
+        await _writeBle(
+          ZenggeBleProtocol.mode(zenggeModeFor(next, colors.first), speed),
+        );
       case ProtocolFamily.magicHome:
-        final effect = paletteEffectFor(next, color: color, paceColors: paceColors);
+        final effect = _magicHomePalette(next, set, colors);
         await _writeWifi(
           effect == null
-              ? MagicHomeProtocol.mode(zenggeModeFor(next, color), speed)
+              ? MagicHomeProtocol.mode(zenggeModeFor(next, colors.first), speed)
               : MagicHomeProtocol.customPattern(
                   [
                     for (final color in effect.palette) wireColor(color).scaled(brightness),
@@ -194,13 +324,24 @@ class ConnectedLamp {
         await _writeMrStar(MrStarProtocol.speed(speed.clamp(1, 100)));
         await _writeMrStar(
           MrStarProtocol.mode(
-            mrStarModeFor(next, paceMode: MrStarProtocol.paceModeFor(paceColors.length)),
+            mrStarModeFor(next, paceMode: MrStarProtocol.paceModeFor(colors.length)),
           ),
         );
+        await _writeMrStarDirection(set.reverse ?? false);
         await _writeMrStar(MrStarProtocol.brightness(brightness));
       case ProtocolFamily.unknown:
         throw StateError('Lamp protocol is unknown');
     }
+  }
+
+  /// The lamp keeps its direction, so forward is sent only once some mode has
+  /// asked for reverse. Lamps that never use it get the same frames as before.
+  Future<void> _writeMrStarDirection(bool reverse) async {
+    final used =
+        reverse || _sentReverse != null || modes.values.any((mode) => mode.reverse == true);
+    if (!used || _sentReverse == reverse) return;
+    await _writeMrStar(MrStarProtocol.direction(reverse));
+    _sentReverse = reverse;
   }
 
   Future<void> setColor(
@@ -214,6 +355,7 @@ class ConnectedLamp {
       powerOn = true;
       activeModeId = null;
       pattern = null;
+      own = null;
     }
     final wired = wireColor(next);
     switch (family) {
@@ -243,6 +385,7 @@ class ConnectedLamp {
             ),
           );
           _painted = false;
+          _paintedPicture = null;
         }
         await _writeBle(_lednetColor(next));
       case ProtocolFamily.unknown:
@@ -324,36 +467,39 @@ class ConnectedLamp {
 
   Future<void> setBrightness(int percent) async {
     brightness = percent.clamp(0, 100);
-    final playing = pattern;
     switch (family) {
       case ProtocolFamily.elk:
         await _writeElkBrightness();
       case ProtocolFamily.mrStar:
-        final animated = playing != null || activeModeId != null;
         await _writeMrStar(
-          MrStarProtocol.brightness(animated ? brightness : _mrStarLevel(color)),
+          MrStarProtocol.brightness(_animated ? brightness : _mrStarLevel(color)),
         );
       case ProtocolFamily.triones:
       case ProtocolFamily.magicBlue:
         // The built-in effects of these lamps have no brightness setting.
-        if (playing != null || activeModeId != null) return;
+        if (_animated) return;
         await _resendSteady();
       case ProtocolFamily.magicHome:
-        if (playing != null) {
-          await playPattern(playing);
-        } else if (activeModeId == null) {
+        if (!_animated) {
           await _resendSteady();
+        } else if (activeModeId == null) {
+          await _replay();
         }
       case ProtocolFamily.lednet:
-        if (playing != null) {
-          await playPattern(playing);
-        } else if (activeModeId != null) {
-          await setMode(activeModeId!);
-        } else {
-          await _resendSteady();
-        }
+        await (_animated ? _replay() : _resendSteady());
       case ProtocolFamily.unknown:
         throw StateError('Lamp protocol is unknown');
+    }
+  }
+
+  /// Sends the playing mode again, with its present brightness and speed.
+  Future<void> _replay() async {
+    if (own != null) {
+      await playOwn(own!);
+    } else if (pattern != null) {
+      await playPattern(pattern!);
+    } else if (activeModeId != null) {
+      await setMode(activeModeId!);
     }
   }
 
@@ -364,6 +510,7 @@ class ConnectedLamp {
     powerOn = true;
     activeModeId = null;
     pattern = null;
+    own = null;
     switch (family) {
       case ProtocolFamily.triones:
       case ProtocolFamily.magicBlue:
@@ -391,6 +538,7 @@ class ConnectedLamp {
     powerOn = true;
     activeModeId = modeId;
     pattern = null;
+    own = null;
     switch (family) {
       case ProtocolFamily.elk:
         await _writeElkSpeed();
@@ -425,10 +573,8 @@ class ConnectedLamp {
       await _writeElkSpeed();
     } else if (family == ProtocolFamily.mrStar) {
       await _writeMrStar(MrStarProtocol.speed(speed.clamp(1, 100)));
-    } else if (pattern != null) {
-      await playPattern(pattern!);
-    } else if (activeModeId != null) {
-      await setMode(activeModeId!);
+    } else {
+      await _replay();
     }
   }
 

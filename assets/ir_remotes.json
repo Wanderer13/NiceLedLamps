@@ -1,0 +1,2092 @@
+{
+ "remotes": [
+  {
+   "id": "24-key-rgb-remote",
+   "names": [
+    "24-key RGB remote"
+   ],
+   "buttons": [
+    {
+     "name": "Brighter",
+     "code": "necExt:EF00:FF00"
+    },
+    {
+     "name": "Dimmer",
+     "code": "necExt:EF00:FE01"
+    },
+    {
+     "name": "Off",
+     "code": "necExt:EF00:FD02"
+    },
+    {
+     "name": "On",
+     "code": "necExt:EF00:FC03"
+    },
+    {
+     "name": "Red",
+     "code": "necExt:EF00:FB04"
+    },
+    {
+     "name": "Green",
+     "code": "necExt:EF00:FA05"
+    },
+    {
+     "name": "Blue",
+     "code": "necExt:EF00:F906"
+    },
+    {
+     "name": "White",
+     "code": "necExt:EF00:F807"
+    },
+    {
+     "name": "Orange red",
+     "code": "necExt:EF00:F708"
+    },
+    {
+     "name": "Spring green",
+     "code": "necExt:EF00:F609"
+    },
+    {
+     "name": "Deep blue",
+     "code": "necExt:EF00:F50A"
+    },
+    {
+     "name": "Flash",
+     "code": "necExt:EF00:F40B"
+    },
+    {
+     "name": "Orange",
+     "code": "necExt:EF00:F30C"
+    },
+    {
+     "name": "Turquoise",
+     "code": "necExt:EF00:F20D"
+    },
+    {
+     "name": "Purple",
+     "code": "necExt:EF00:F10E"
+    },
+    {
+     "name": "Strobe",
+     "code": "necExt:EF00:F00F"
+    },
+    {
+     "name": "Amber",
+     "code": "necExt:EF00:EF10"
+    },
+    {
+     "name": "Cyan",
+     "code": "necExt:EF00:EE11"
+    },
+    {
+     "name": "Magenta",
+     "code": "necExt:EF00:ED12"
+    },
+    {
+     "name": "Fade",
+     "code": "necExt:EF00:EC13"
+    },
+    {
+     "name": "Yellow",
+     "code": "necExt:EF00:EB14"
+    },
+    {
+     "name": "Aqua",
+     "code": "necExt:EF00:EA15"
+    },
+    {
+     "name": "Pink",
+     "code": "necExt:EF00:E916"
+    },
+    {
+     "name": "Smooth",
+     "code": "necExt:EF00:E817"
+    }
+   ]
+  },
+  {
+   "id": "24-key-remote-with-warm-and-cold-white",
+   "names": [
+    "24-key remote with warm and cold white"
+   ],
+   "buttons": [
+    {
+     "name": "Brighter",
+     "code": "necExt:EF00:FF00"
+    },
+    {
+     "name": "Dimmer",
+     "code": "necExt:EF00:FE01"
+    },
+    {
+     "name": "Off",
+     "code": "necExt:EF00:FD02"
+    },
+    {
+     "name": "On",
+     "code": "necExt:EF00:FC03"
+    },
+    {
+     "name": "Red",
+     "code": "necExt:EF00:FB04"
+    },
+    {
+     "name": "Green",
+     "code": "necExt:EF00:FA05"
+    },
+    {
+     "name": "Blue",
+     "code": "necExt:EF00:F906"
+    },
+    {
+     "name": "Cold white",
+     "code": "necExt:EF00:F807"
+    },
+    {
+     "name": "Orange red",
+     "code": "necExt:EF00:F708"
+    },
+    {
+     "name": "Spring green",
+     "code": "necExt:EF00:F609"
+    },
+    {
+     "name": "Deep blue",
+     "code": "necExt:EF00:F50A"
+    },
+    {
+     "name": "Warm white",
+     "code": "necExt:EF00:F40B"
+    },
+    {
+     "name": "Orange",
+     "code": "necExt:EF00:F30C"
+    },
+    {
+     "name": "Turquoise",
+     "code": "necExt:EF00:F20D"
+    },
+    {
+     "name": "Purple",
+     "code": "necExt:EF00:F10E"
+    },
+    {
+     "name": "White tone +",
+     "code": "necExt:EF00:F00F"
+    },
+    {
+     "name": "Amber",
+     "code": "necExt:EF00:EF10"
+    },
+    {
+     "name": "Cyan",
+     "code": "necExt:EF00:EE11"
+    },
+    {
+     "name": "Magenta",
+     "code": "necExt:EF00:ED12"
+    },
+    {
+     "name": "White tone -",
+     "code": "necExt:EF00:EC13"
+    },
+    {
+     "name": "Yellow",
+     "code": "necExt:EF00:EB14"
+    },
+    {
+     "name": "Aqua",
+     "code": "necExt:EF00:EA15"
+    },
+    {
+     "name": "Pink",
+     "code": "necExt:EF00:E916"
+    },
+    {
+     "name": "Memory",
+     "code": "necExt:EF00:E817"
+    }
+   ]
+  },
+  {
+   "id": "24-key-rgb-remote-older-type",
+   "names": [
+    "24-key RGB remote, older type"
+   ],
+   "buttons": [
+    {
+     "name": "Brighter",
+     "code": "nec:00:09"
+    },
+    {
+     "name": "Dimmer",
+     "code": "nec:00:1D"
+    },
+    {
+     "name": "Off",
+     "code": "nec:00:1F"
+    },
+    {
+     "name": "On",
+     "code": "nec:00:0D"
+    },
+    {
+     "name": "Red",
+     "code": "nec:00:19"
+    },
+    {
+     "name": "Green",
+     "code": "nec:00:1B"
+    },
+    {
+     "name": "Blue",
+     "code": "nec:00:11"
+    },
+    {
+     "name": "White",
+     "code": "nec:00:15"
+    },
+    {
+     "name": "Light red",
+     "code": "nec:00:17"
+    },
+    {
+     "name": "Light green",
+     "code": "nec:00:12"
+    },
+    {
+     "name": "Dark blue",
+     "code": "nec:00:16"
+    },
+    {
+     "name": "Flash",
+     "code": "nec:00:4D"
+    },
+    {
+     "name": "Orange",
+     "code": "nec:00:40"
+    },
+    {
+     "name": "Turquoise",
+     "code": "nec:00:4C"
+    },
+    {
+     "name": "Purple",
+     "code": "nec:00:04"
+    },
+    {
+     "name": "Strobe",
+     "code": "nec:00:00"
+    },
+    {
+     "name": "Light orange",
+     "code": "nec:00:0A"
+    },
+    {
+     "name": "Cyan",
+     "code": "nec:00:1E"
+    },
+    {
+     "name": "Magenta",
+     "code": "nec:00:0E"
+    },
+    {
+     "name": "Fade",
+     "code": "nec:00:1A"
+    },
+    {
+     "name": "Yellow",
+     "code": "nec:00:1C"
+    },
+    {
+     "name": "Aqua",
+     "code": "nec:00:14"
+    },
+    {
+     "name": "Pink",
+     "code": "nec:00:0F"
+    },
+    {
+     "name": "Smooth",
+     "code": "nec:00:0C"
+    }
+   ]
+  },
+  {
+   "id": "44-key-rgb-remote",
+   "names": [
+    "44-key RGB remote"
+   ],
+   "buttons": [
+    {
+     "name": "Brighter",
+     "code": "nec:00:5C"
+    },
+    {
+     "name": "Dimmer",
+     "code": "nec:00:5D"
+    },
+    {
+     "name": "Off",
+     "code": "nec:00:41"
+    },
+    {
+     "name": "On",
+     "code": "nec:00:40"
+    },
+    {
+     "name": "Red",
+     "code": "nec:00:58"
+    },
+    {
+     "name": "Green",
+     "code": "nec:00:59"
+    },
+    {
+     "name": "Blue",
+     "code": "nec:00:45"
+    },
+    {
+     "name": "White",
+     "code": "nec:00:44"
+    },
+    {
+     "name": "Orange red",
+     "code": "nec:00:54"
+    },
+    {
+     "name": "Light green",
+     "code": "nec:00:55"
+    },
+    {
+     "name": "Deep blue",
+     "code": "nec:00:49"
+    },
+    {
+     "name": "Warmest white",
+     "code": "nec:00:48"
+    },
+    {
+     "name": "Orange",
+     "code": "nec:00:50"
+    },
+    {
+     "name": "Turquoise",
+     "code": "nec:00:51"
+    },
+    {
+     "name": "Purple",
+     "code": "nec:00:4D"
+    },
+    {
+     "name": "Warm white",
+     "code": "nec:00:4C"
+    },
+    {
+     "name": "Amber",
+     "code": "nec:00:1C"
+    },
+    {
+     "name": "Cyan",
+     "code": "nec:00:1D"
+    },
+    {
+     "name": "Magenta",
+     "code": "nec:00:1E"
+    },
+    {
+     "name": "Cold white",
+     "code": "nec:00:1F"
+    },
+    {
+     "name": "Yellow",
+     "code": "nec:00:18"
+    },
+    {
+     "name": "Aqua",
+     "code": "nec:00:19"
+    },
+    {
+     "name": "Pink",
+     "code": "nec:00:1A"
+    },
+    {
+     "name": "Coldest white",
+     "code": "nec:00:1B"
+    },
+    {
+     "name": "Red +",
+     "code": "nec:00:14"
+    },
+    {
+     "name": "Green +",
+     "code": "nec:00:15"
+    },
+    {
+     "name": "Blue +",
+     "code": "nec:00:16"
+    },
+    {
+     "name": "Quick",
+     "code": "nec:00:17"
+    },
+    {
+     "name": "Red -",
+     "code": "nec:00:10"
+    },
+    {
+     "name": "Green -",
+     "code": "nec:00:11"
+    },
+    {
+     "name": "Blue -",
+     "code": "nec:00:12"
+    },
+    {
+     "name": "Slow",
+     "code": "nec:00:13"
+    },
+    {
+     "name": "DIY 1",
+     "code": "nec:00:0C"
+    },
+    {
+     "name": "DIY 2",
+     "code": "nec:00:0D"
+    },
+    {
+     "name": "DIY 3",
+     "code": "nec:00:0E"
+    },
+    {
+     "name": "Auto",
+     "code": "nec:00:0F"
+    },
+    {
+     "name": "DIY 4",
+     "code": "nec:00:08"
+    },
+    {
+     "name": "DIY 5",
+     "code": "nec:00:09"
+    },
+    {
+     "name": "DIY 6",
+     "code": "nec:00:0A"
+    },
+    {
+     "name": "Flash",
+     "code": "nec:00:0B"
+    },
+    {
+     "name": "Jump 3",
+     "code": "nec:00:04"
+    },
+    {
+     "name": "Jump 7",
+     "code": "nec:00:05"
+    },
+    {
+     "name": "Fade 3",
+     "code": "nec:00:06"
+    },
+    {
+     "name": "Fade 7",
+     "code": "nec:00:07"
+    }
+   ]
+  },
+  {
+   "id": "40-key-rgbw-remote",
+   "names": [
+    "40-key RGBW remote"
+   ],
+   "buttons": [
+    {
+     "name": "Brighter",
+     "code": "nec:00:5C"
+    },
+    {
+     "name": "Dimmer",
+     "code": "nec:00:5D"
+    },
+    {
+     "name": "Off",
+     "code": "nec:00:41"
+    },
+    {
+     "name": "On",
+     "code": "nec:00:40"
+    },
+    {
+     "name": "Red",
+     "code": "nec:00:58"
+    },
+    {
+     "name": "Green",
+     "code": "nec:00:59"
+    },
+    {
+     "name": "Blue",
+     "code": "nec:00:45"
+    },
+    {
+     "name": "Natural white",
+     "code": "nec:00:44"
+    },
+    {
+     "name": "Orange red",
+     "code": "nec:00:54"
+    },
+    {
+     "name": "Light green",
+     "code": "nec:00:55"
+    },
+    {
+     "name": "Deep blue",
+     "code": "nec:00:49"
+    },
+    {
+     "name": "Warmest white",
+     "code": "nec:00:48"
+    },
+    {
+     "name": "Orange",
+     "code": "nec:00:50"
+    },
+    {
+     "name": "Turquoise",
+     "code": "nec:00:51"
+    },
+    {
+     "name": "Purple",
+     "code": "nec:00:4D"
+    },
+    {
+     "name": "Warm white",
+     "code": "nec:00:4C"
+    },
+    {
+     "name": "Amber",
+     "code": "nec:00:1C"
+    },
+    {
+     "name": "Cyan",
+     "code": "nec:00:1D"
+    },
+    {
+     "name": "Magenta",
+     "code": "nec:00:1E"
+    },
+    {
+     "name": "Cold white",
+     "code": "nec:00:1F"
+    },
+    {
+     "name": "Yellow",
+     "code": "nec:00:18"
+    },
+    {
+     "name": "Aqua",
+     "code": "nec:00:19"
+    },
+    {
+     "name": "Pink",
+     "code": "nec:00:1A"
+    },
+    {
+     "name": "Coldest white",
+     "code": "nec:00:1B"
+    },
+    {
+     "name": "White brighter",
+     "code": "nec:00:14"
+    },
+    {
+     "name": "White dimmer",
+     "code": "nec:00:15"
+    },
+    {
+     "name": "White channel off",
+     "code": "nec:00:16"
+    },
+    {
+     "name": "White channel on",
+     "code": "nec:00:17"
+    },
+    {
+     "name": "White 25%",
+     "code": "nec:00:10"
+    },
+    {
+     "name": "White 50%",
+     "code": "nec:00:11"
+    },
+    {
+     "name": "White 75%",
+     "code": "nec:00:12"
+    },
+    {
+     "name": "White 100%",
+     "code": "nec:00:13"
+    },
+    {
+     "name": "Jump 3",
+     "code": "nec:00:0C"
+    },
+    {
+     "name": "Fade 3",
+     "code": "nec:00:0D"
+    },
+    {
+     "name": "Jump 7",
+     "code": "nec:00:0E"
+    },
+    {
+     "name": "Quick",
+     "code": "nec:00:0F"
+    },
+    {
+     "name": "Fade 7",
+     "code": "nec:00:08"
+    },
+    {
+     "name": "Flash",
+     "code": "nec:00:09"
+    },
+    {
+     "name": "Auto",
+     "code": "nec:00:0A"
+    },
+    {
+     "name": "Slow",
+     "code": "nec:00:0B"
+    }
+   ]
+  },
+  {
+   "id": "21-key-rgb-remote",
+   "names": [
+    "21-key RGB remote"
+   ],
+   "buttons": [
+    {
+     "name": "Brighter",
+     "code": "nec:00:07"
+    },
+    {
+     "name": "Dimmer",
+     "code": "nec:00:15"
+    },
+    {
+     "name": "Off",
+     "code": "nec:00:46"
+    },
+    {
+     "name": "On",
+     "code": "nec:00:45"
+    },
+    {
+     "name": "Red",
+     "code": "nec:00:16"
+    },
+    {
+     "name": "Green",
+     "code": "nec:00:19"
+    },
+    {
+     "name": "Blue",
+     "code": "nec:00:0D"
+    },
+    {
+     "name": "White",
+     "code": "nec:00:09"
+    },
+    {
+     "name": "Orange red",
+     "code": "nec:00:0C"
+    },
+    {
+     "name": "Spring green",
+     "code": "nec:00:18"
+    },
+    {
+     "name": "Deep blue",
+     "code": "nec:00:5E"
+    },
+    {
+     "name": "Orange",
+     "code": "nec:00:08"
+    },
+    {
+     "name": "Turquoise",
+     "code": "nec:00:1C"
+    },
+    {
+     "name": "Purple",
+     "code": "nec:00:5A"
+    },
+    {
+     "name": "Amber",
+     "code": "nec:00:42"
+    },
+    {
+     "name": "Cyan",
+     "code": "nec:00:52"
+    },
+    {
+     "name": "Pink",
+     "code": "nec:00:4A"
+    },
+    {
+     "name": "Flash",
+     "code": "nec:00:47"
+    },
+    {
+     "name": "Strobe",
+     "code": "nec:00:44"
+    },
+    {
+     "name": "Fade",
+     "code": "nec:00:40"
+    },
+    {
+     "name": "Smooth",
+     "code": "nec:00:43"
+    }
+   ]
+  },
+  {
+   "id": "13-key-garland-remote-with-8-modes",
+   "names": [
+    "13-key garland remote with 8 modes"
+   ],
+   "buttons": [
+    {
+     "name": "On",
+     "code": "nec:02:00"
+    },
+    {
+     "name": "Off",
+     "code": "nec:02:02"
+    },
+    {
+     "name": "Timer",
+     "code": "nec:02:01"
+    },
+    {
+     "name": "Dimmer",
+     "code": "nec:02:14"
+    },
+    {
+     "name": "Brighter",
+     "code": "nec:02:16"
+    },
+    {
+     "name": "Mode 1",
+     "code": "nec:02:04"
+    },
+    {
+     "name": "Mode 2",
+     "code": "nec:02:06"
+    },
+    {
+     "name": "Mode 3",
+     "code": "nec:02:08"
+    },
+    {
+     "name": "Mode 4",
+     "code": "nec:02:0A"
+    },
+    {
+     "name": "Mode 5",
+     "code": "nec:02:0C"
+    },
+    {
+     "name": "Mode 6",
+     "code": "nec:02:0E"
+    },
+    {
+     "name": "Mode 7",
+     "code": "nec:02:10"
+    },
+    {
+     "name": "Mode 8",
+     "code": "nec:02:12"
+    }
+   ]
+  },
+  {
+   "id": "garland-keypad-13-to-21-keys",
+   "names": [
+    "Garland keypad, 13 to 21 keys"
+   ],
+   "buttons": [
+    {
+     "name": "Key 1",
+     "code": "nec:00:45"
+    },
+    {
+     "name": "Key 2",
+     "code": "nec:00:46"
+    },
+    {
+     "name": "Key 3",
+     "code": "nec:00:47"
+    },
+    {
+     "name": "Key 4",
+     "code": "nec:00:44"
+    },
+    {
+     "name": "Key 5",
+     "code": "nec:00:40"
+    },
+    {
+     "name": "Key 6",
+     "code": "nec:00:43"
+    },
+    {
+     "name": "Key 7",
+     "code": "nec:00:07"
+    },
+    {
+     "name": "Key 8",
+     "code": "nec:00:15"
+    },
+    {
+     "name": "Key 9",
+     "code": "nec:00:09"
+    },
+    {
+     "name": "Key 10",
+     "code": "nec:00:16"
+    },
+    {
+     "name": "Key 11",
+     "code": "nec:00:19"
+    },
+    {
+     "name": "Key 12",
+     "code": "nec:00:0D"
+    },
+    {
+     "name": "Key 13",
+     "code": "nec:00:0C"
+    },
+    {
+     "name": "Key 14",
+     "code": "nec:00:18"
+    },
+    {
+     "name": "Key 15",
+     "code": "nec:00:5E"
+    },
+    {
+     "name": "Key 16",
+     "code": "nec:00:08"
+    },
+    {
+     "name": "Key 17",
+     "code": "nec:00:1C"
+    },
+    {
+     "name": "Key 18",
+     "code": "nec:00:5A"
+    },
+    {
+     "name": "Key 19",
+     "code": "nec:00:42"
+    },
+    {
+     "name": "Key 20",
+     "code": "nec:00:52"
+    },
+    {
+     "name": "Key 21",
+     "code": "nec:00:4A"
+    }
+   ]
+  },
+  {
+   "id": "9-key-remote",
+   "names": [
+    "9-key remote"
+   ],
+   "buttons": [
+    {
+     "name": "Power",
+     "code": "nec:00:46"
+    },
+    {
+     "name": "A",
+     "code": "nec:00:44"
+    },
+    {
+     "name": "B",
+     "code": "nec:00:40"
+    },
+    {
+     "name": "C",
+     "code": "nec:00:43"
+    },
+    {
+     "name": "Left",
+     "code": "nec:00:0C"
+    },
+    {
+     "name": "Right",
+     "code": "nec:00:5E"
+    },
+    {
+     "name": "Up",
+     "code": "nec:00:19"
+    },
+    {
+     "name": "Down",
+     "code": "nec:00:1C"
+    },
+    {
+     "name": "Select",
+     "code": "nec:00:18"
+    }
+   ]
+  },
+  {
+   "id": "6-key-remote",
+   "names": [
+    "6-key remote"
+   ],
+   "buttons": [
+    {
+     "name": "Power",
+     "code": "nec:00:F0"
+    },
+    {
+     "name": "Channel up",
+     "code": "nec:00:F1"
+    },
+    {
+     "name": "Channel down",
+     "code": "nec:00:F2"
+    },
+    {
+     "name": "Volume up",
+     "code": "nec:00:F3"
+    },
+    {
+     "name": "Volume down",
+     "code": "nec:00:F4"
+    },
+    {
+     "name": "Mute",
+     "code": "nec:00:F5"
+    }
+   ]
+  },
+  {
+   "id": "arlec-lvx964",
+   "names": [
+    "Arlec LVX964"
+   ],
+   "buttons": [
+    {
+     "name": "On",
+     "code": "necExt:EF00:FD02"
+    },
+    {
+     "name": "Off",
+     "code": "necExt:EF00:FC03"
+    },
+    {
+     "name": "Dim",
+     "code": "necExt:EF00:F906"
+    },
+    {
+     "name": "Red",
+     "code": "necExt:EF00:F708"
+    },
+    {
+     "name": "Blue",
+     "code": "necExt:EF00:F50A"
+    },
+    {
+     "name": "Orange",
+     "code": "necExt:EF00:F40B"
+    },
+    {
+     "name": "Flash RB",
+     "code": "necExt:EF00:F30C"
+    },
+    {
+     "name": "Flash RBO",
+     "code": "necExt:EF00:F20D"
+    },
+    {
+     "name": "Fade Red",
+     "code": "necExt:EF00:F10E"
+    },
+    {
+     "name": "Fade Orange",
+     "code": "necExt:EF00:F00F"
+    },
+    {
+     "name": "Fade All",
+     "code": "necExt:EF00:EF10"
+    },
+    {
+     "name": "Blink Fade",
+     "code": "necExt:EF00:EE11"
+    }
+   ]
+  },
+  {
+   "id": "closunt-astronaut-star-projector",
+   "names": [
+    "CLOSUNT Astronaut Star Projector"
+   ],
+   "buttons": [
+    {
+     "name": "Power",
+     "code": "nec:FF:45"
+    },
+    {
+     "name": "Timer",
+     "code": "nec:FF:47"
+    },
+    {
+     "name": "Nebula color",
+     "code": "nec:FF:44"
+    },
+    {
+     "name": "Nebula brightness up",
+     "code": "nec:FF:09"
+    },
+    {
+     "name": "Nebula brightness dn",
+     "code": "nec:FF:15"
+    },
+    {
+     "name": "Nebula speed up",
+     "code": "nec:FF:43"
+    },
+    {
+     "name": "Nebula speed dn",
+     "code": "nec:FF:40"
+    },
+    {
+     "name": "Star toggle",
+     "code": "nec:FF:FF"
+    },
+    {
+     "name": "Star brightness up",
+     "code": "nec:FF:0D"
+    },
+    {
+     "name": "Star brightness dn",
+     "code": "nec:FF:07"
+    },
+    {
+     "name": "Star breathing up",
+     "code": "nec:FF:19"
+    },
+    {
+     "name": "Star breathing dn",
+     "code": "nec:FF:46"
+    }
+   ]
+  },
+  {
+   "id": "fevislight-g18",
+   "names": [
+    "Fevislight G18"
+   ],
+   "buttons": [
+    {
+     "name": "Power on",
+     "code": "nec:00:45"
+    },
+    {
+     "name": "Power off",
+     "code": "nec:00:47"
+    },
+    {
+     "name": "Cool light",
+     "code": "nec:00:44"
+    },
+    {
+     "name": "Warm light",
+     "code": "nec:00:40"
+    },
+    {
+     "name": "Natural light",
+     "code": "nec:00:43"
+    },
+    {
+     "name": "Brightness dn",
+     "code": "nec:00:16"
+    },
+    {
+     "name": "Brightness up",
+     "code": "nec:00:0D"
+    },
+    {
+     "name": "Timer 15 min",
+     "code": "nec:00:08"
+    },
+    {
+     "name": "Timer 30 min",
+     "code": "nec:00:42"
+    },
+    {
+     "name": "Timer 60 min",
+     "code": "nec:00:5A"
+    },
+    {
+     "name": "Timer 120 min",
+     "code": "nec:00:4A"
+    }
+   ]
+  },
+  {
+   "id": "ge-led-plus",
+   "names": [
+    "ge led plus"
+   ],
+   "buttons": [
+    {
+     "name": "Power off",
+     "code": "nec:80:DD"
+    },
+    {
+     "name": "Power on",
+     "code": "nec:80:9C"
+    },
+    {
+     "name": "Brightness down",
+     "code": "nec:80:80"
+    },
+    {
+     "name": "70%",
+     "code": "nec:80:81"
+    },
+    {
+     "name": "Brightness up",
+     "code": "nec:80:82"
+    },
+    {
+     "name": "40%",
+     "code": "nec:80:83"
+    },
+    {
+     "name": "Warm White",
+     "code": "nec:80:84"
+    },
+    {
+     "name": "Cold White",
+     "code": "nec:80:86"
+    },
+    {
+     "name": "Red",
+     "code": "nec:80:01"
+    },
+    {
+     "name": "Orange",
+     "code": "nec:80:02"
+    },
+    {
+     "name": "Yellow",
+     "code": "nec:80:03"
+    },
+    {
+     "name": "Pink",
+     "code": "nec:80:04"
+    },
+    {
+     "name": "Green",
+     "code": "nec:80:05"
+    },
+    {
+     "name": "Blue",
+     "code": "nec:80:06"
+    },
+    {
+     "name": "Turquoise",
+     "code": "nec:80:07"
+    },
+    {
+     "name": "Purple",
+     "code": "nec:80:08"
+    }
+   ]
+  },
+  {
+   "id": "hlkzine-astronaut-star-projector",
+   "names": [
+    "HLKZine Astronaut Star Projector"
+   ],
+   "buttons": [
+    {
+     "name": "Power",
+     "code": "necExt:FD07:FF"
+    },
+    {
+     "name": "La-",
+     "code": "necExt:FD07:F30C"
+    },
+    {
+     "name": "La+",
+     "code": "necExt:FD07:F20D"
+    },
+    {
+     "name": "La-mode",
+     "code": "necExt:FD07:F10E"
+    },
+    {
+     "name": "La power",
+     "code": "necExt:FD07:F00F"
+    },
+    {
+     "name": "Reset",
+     "code": "necExt:FD07:E51A"
+    },
+    {
+     "name": "B+",
+     "code": "necExt:FD07:FE01"
+    },
+    {
+     "name": "B-",
+     "code": "necExt:FD07:FA05"
+    },
+    {
+     "name": "S-",
+     "code": "necExt:FD07:FD02"
+    },
+    {
+     "name": "S+",
+     "code": "necExt:FD07:FB04"
+    },
+    {
+     "name": "Nebula",
+     "code": "necExt:FD07:FC03"
+    },
+    {
+     "name": "Timer",
+     "code": "necExt:FD07:F40B"
+    }
+   ]
+  },
+  {
+   "id": "iris-ohyama-cl-rn2-ch1",
+   "names": [
+    "IRIS OHYAMA CL-RN2 CH1"
+   ],
+   "buttons": [
+    {
+     "name": "Memory or Night light",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,1460,580,1460,580,440,580,1460,580,1460,580,440"
+    },
+    {
+     "name": "Power on",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,1460,580,1460,580,440,580,1460,580,1460,580,440"
+    },
+    {
+     "name": "Power off",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,1460,580,1460,580,440,580,1460,580,1460,580,440"
+    },
+    {
+     "name": "Brightness up",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,1460,580,440,580,440,580,1460,580,440"
+    },
+    {
+     "name": "White",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,1460,580,1460,580,1460,580,1460,580,440"
+    },
+    {
+     "name": "Brightness dn",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,1460,580,440,580,1460,580,440,580,440"
+    },
+    {
+     "name": "Warm",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,1460,580,1460,580,440"
+    },
+    {
+     "name": "Memory Set",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,1460,580,1460,580,440,580,1460,580,1460,580,440"
+    },
+    {
+     "name": "Sleep",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,1460,580,1460,580,440"
+    },
+    {
+     "name": "Channel",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,1460,580,1460,580,440,580,1460,580,1460,580,440"
+    }
+   ]
+  },
+  {
+   "id": "iris-ohyama-cl-rn2-ch2",
+   "names": [
+    "IRIS OHYAMA CL-RN2 CH2"
+   ],
+   "buttons": [
+    {
+     "name": "Memory or Night light",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,1460,580,1460,580,440,580,1460,580,440,580,440"
+    },
+    {
+     "name": "Power on",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,1460,580,1460,580,440,580,1460,580,440,580,440"
+    },
+    {
+     "name": "Power off",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,1460,580,1460,580,440,580,1460,580,440,580,440"
+    },
+    {
+     "name": "Brightness up",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,1460,580,440,580,440,580,440,580,440"
+    },
+    {
+     "name": "White",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,1460,580,1460,580,1460,580,440,580,440"
+    },
+    {
+     "name": "Brightness dn",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,1460,580,440,580,1460,580,1460,580,440"
+    },
+    {
+     "name": "Warm",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,1460,580,440,580,440"
+    },
+    {
+     "name": "Memory Set",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,1460,580,1460,580,440,580,1460,580,440,580,440"
+    },
+    {
+     "name": "Sleep",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,1460,580,440,580,440"
+    },
+    {
+     "name": "Channel",
+     "code": "raw:38000:2000,1100,5550,1130,1460,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,440,580,440,580,440,580,440,580,440,580,440,580,1460,580,440,580,1460,580,1460,580,440,580,1460,580,440,580,440"
+    }
+   ]
+  },
+  {
+   "id": "livarno-hg10508a",
+   "names": [
+    "Livarno HG10508A"
+   ],
+   "buttons": [
+    {
+     "name": "Power on",
+     "code": "nec:00:0D"
+    },
+    {
+     "name": "Power off",
+     "code": "nec:00:1F"
+    },
+    {
+     "name": "Brightness up",
+     "code": "nec:00:09"
+    },
+    {
+     "name": "Brightness dn",
+     "code": "nec:00:1D"
+    },
+    {
+     "name": "Red",
+     "code": "nec:00:19"
+    },
+    {
+     "name": "Green",
+     "code": "nec:00:1B"
+    },
+    {
+     "name": "Blue",
+     "code": "nec:00:11"
+    },
+    {
+     "name": "White",
+     "code": "nec:00:15"
+    },
+    {
+     "name": "Dark Orange",
+     "code": "nec:00:17"
+    },
+    {
+     "name": "Orange",
+     "code": "nec:00:40"
+    },
+    {
+     "name": "Light Orange",
+     "code": "nec:00:0A"
+    },
+    {
+     "name": "Yellow",
+     "code": "nec:00:1C"
+    },
+    {
+     "name": "Light Green",
+     "code": "nec:00:12"
+    },
+    {
+     "name": "Turquoise",
+     "code": "nec:00:4C"
+    },
+    {
+     "name": "Aqua",
+     "code": "nec:00:1E"
+    },
+    {
+     "name": "Teal",
+     "code": "nec:00:14"
+    },
+    {
+     "name": "Violet",
+     "code": "nec:00:16"
+    },
+    {
+     "name": "Purple",
+     "code": "nec:00:04"
+    },
+    {
+     "name": "Pink",
+     "code": "nec:00:0E"
+    },
+    {
+     "name": "Magenta",
+     "code": "nec:00:0F"
+    },
+    {
+     "name": "Flash",
+     "code": "nec:00:4D"
+    },
+    {
+     "name": "Strobe",
+     "code": "nec:00:00"
+    },
+    {
+     "name": "Fade",
+     "code": "nec:00:1A"
+    },
+    {
+     "name": "Smooth",
+     "code": "nec:00:0C"
+    }
+   ]
+  },
+  {
+   "id": "melpo-blfl-lfba",
+   "names": [
+    "MELPO BLFL-LFBA"
+   ],
+   "buttons": [
+    {
+     "name": "Power on",
+     "code": "nec:00:47"
+    },
+    {
+     "name": "Power off",
+     "code": "nec:00:43"
+    },
+    {
+     "name": "White",
+     "code": "nec:00:1C"
+    },
+    {
+     "name": "Brightness up",
+     "code": "nec:00:45"
+    },
+    {
+     "name": "Brightness dn",
+     "code": "nec:00:46"
+    },
+    {
+     "name": "Store 1",
+     "code": "nec:00:07"
+    },
+    {
+     "name": "Store 2",
+     "code": "nec:00:15"
+    },
+    {
+     "name": "Red",
+     "code": "nec:00:0C"
+    },
+    {
+     "name": "Yellow",
+     "code": "nec:00:5E"
+    },
+    {
+     "name": "Blue",
+     "code": "nec:00:42"
+    },
+    {
+     "name": "Green",
+     "code": "nec:00:4A"
+    },
+    {
+     "name": "DIY FLASH",
+     "code": "nec:00:44"
+    },
+    {
+     "name": "Smooth",
+     "code": "nec:00:40"
+    },
+    {
+     "name": "Cozy",
+     "code": "nec:00:16"
+    },
+    {
+     "name": "Fresh",
+     "code": "nec:00:19"
+    },
+    {
+     "name": "Romantic",
+     "code": "nec:00:0D"
+    }
+   ]
+  },
+  {
+   "id": "matchless-mcc-4aa-candle",
+   "names": [
+    "Matchless MCC-4AA Candle"
+   ],
+   "buttons": [
+    {
+     "name": "Power on",
+     "code": "nec:00:46"
+    },
+    {
+     "name": "Power off",
+     "code": "nec:00:15"
+    },
+    {
+     "name": "Flicker on",
+     "code": "nec:00:4A"
+    },
+    {
+     "name": "Flicker off",
+     "code": "nec:00:1A"
+    },
+    {
+     "name": "Brightness up",
+     "code": "nec:00:19"
+    },
+    {
+     "name": "Brightness dn",
+     "code": "nec:00:38"
+    }
+   ]
+  },
+  {
+   "id": "moredig-led-protector",
+   "names": [
+    "MOREDIG LED PROTECTOR"
+   ],
+   "buttons": [
+    {
+     "name": "Power",
+     "code": "nec:00:46"
+    },
+    {
+     "name": "Colour",
+     "code": "nec:00:15"
+    },
+    {
+     "name": "Rotate",
+     "code": "nec:00:09"
+    },
+    {
+     "name": "Sound",
+     "code": "nec:00:18"
+    },
+    {
+     "name": "Sound Next",
+     "code": "nec:00:5E"
+    },
+    {
+     "name": "Sound Prev",
+     "code": "nec:00:0C"
+    },
+    {
+     "name": "Vol Up",
+     "code": "nec:00:19"
+    },
+    {
+     "name": "Vol Down",
+     "code": "nec:00:1C"
+    }
+   ]
+  },
+  {
+   "id": "noma-led-string-lights",
+   "names": [
+    "NOMA LED STRING LIGHTS"
+   ],
+   "buttons": [
+    {
+     "name": "On",
+     "code": "necExt:EF00:E31C"
+    },
+    {
+     "name": "Off",
+     "code": "necExt:EF00:E21D"
+    },
+    {
+     "name": "Auto",
+     "code": "necExt:EF00:E11E"
+    },
+    {
+     "name": "Sleep",
+     "code": "necExt:EF00:E01F"
+    },
+    {
+     "name": "Red",
+     "code": "necExt:EF00:FF00"
+    },
+    {
+     "name": "Green",
+     "code": "necExt:EF00:FE01"
+    },
+    {
+     "name": "Blue",
+     "code": "necExt:EF00:FD02"
+    },
+    {
+     "name": "White",
+     "code": "necExt:EF00:FC03"
+    },
+    {
+     "name": "Light Red",
+     "code": "necExt:EF00:FB04"
+    },
+    {
+     "name": "Light Green",
+     "code": "necExt:EF00:FA05"
+    },
+    {
+     "name": "Navy Blue",
+     "code": "necExt:EF00:F906"
+    },
+    {
+     "name": "Rainbow",
+     "code": "necExt:EF00:F807"
+    },
+    {
+     "name": "Dark Orange",
+     "code": "necExt:EF00:F708"
+    },
+    {
+     "name": "Ice Blue",
+     "code": "necExt:EF00:F609"
+    },
+    {
+     "name": "Purple",
+     "code": "necExt:EF00:F50A"
+    },
+    {
+     "name": "Fade",
+     "code": "necExt:EF00:F40B"
+    },
+    {
+     "name": "Orange",
+     "code": "necExt:EF00:F30C"
+    },
+    {
+     "name": "Alt Blue",
+     "code": "necExt:EF00:F20D"
+    },
+    {
+     "name": "Indego",
+     "code": "necExt:EF00:F10E"
+    },
+    {
+     "name": "Jump",
+     "code": "necExt:EF00:F00F"
+    },
+    {
+     "name": "Yellow",
+     "code": "necExt:EF00:EF10"
+    },
+    {
+     "name": "Dark Green",
+     "code": "necExt:EF00:EE11"
+    },
+    {
+     "name": "Pink",
+     "code": "necExt:EF00:ED12"
+    },
+    {
+     "name": "Asyn Fade",
+     "code": "necExt:EF00:EC13"
+    },
+    {
+     "name": "In Waves",
+     "code": "necExt:EF00:EB14"
+    },
+    {
+     "name": "Strobe",
+     "code": "necExt:EF00:EA15"
+    },
+    {
+     "name": "Twinkle",
+     "code": "necExt:EF00:E916"
+    },
+    {
+     "name": "Asyn Jump",
+     "code": "necExt:EF00:E817"
+    },
+    {
+     "name": "4H Timer",
+     "code": "necExt:EF00:E718"
+    },
+    {
+     "name": "6H Timer",
+     "code": "necExt:EF00:E619"
+    },
+    {
+     "name": "8H Timer",
+     "code": "necExt:EF00:E51A"
+    },
+    {
+     "name": "Timer Off",
+     "code": "necExt:EF00:E41B"
+    }
+   ]
+  },
+  {
+   "id": "prolights-lumiparirch",
+   "names": [
+    "Prolights LUMIPARIRCH"
+   ],
+   "buttons": [
+    {
+     "name": "Manual",
+     "code": "necExt:F10A:F807"
+    },
+    {
+     "name": "Red",
+     "code": "necExt:F10A:F609"
+    },
+    {
+     "name": "Green",
+     "code": "necExt:F10A:F50A"
+    },
+    {
+     "name": "Blue",
+     "code": "necExt:F10A:F40B"
+    },
+    {
+     "name": "Amber",
+     "code": "necExt:F10A:E718"
+    },
+    {
+     "name": "UV",
+     "code": "necExt:F10A:E619"
+    },
+    {
+     "name": "White",
+     "code": "necExt:F10A:E51A"
+    },
+    {
+     "name": "Plus",
+     "code": "necExt:F10A:F30C"
+    },
+    {
+     "name": "Minus",
+     "code": "necExt:F10A:F10E"
+    },
+    {
+     "name": "0",
+     "code": "necExt:F10A:F20D"
+    },
+    {
+     "name": "1",
+     "code": "necExt:F10A:F00F"
+    },
+    {
+     "name": "2",
+     "code": "necExt:F10A:EF10"
+    },
+    {
+     "name": "3",
+     "code": "necExt:F10A:EE11"
+    },
+    {
+     "name": "4",
+     "code": "necExt:F10A:ED12"
+    },
+    {
+     "name": "5",
+     "code": "necExt:F10A:EC13"
+    },
+    {
+     "name": "6",
+     "code": "necExt:F10A:EB14"
+    },
+    {
+     "name": "7",
+     "code": "necExt:F10A:EA15"
+    },
+    {
+     "name": "8",
+     "code": "necExt:F10A:E916"
+    },
+    {
+     "name": "9",
+     "code": "necExt:F10A:E817"
+    },
+    {
+     "name": "Blackout",
+     "code": "necExt:F10A:FF00"
+    },
+    {
+     "name": "Auto",
+     "code": "necExt:F10A:FE01"
+    },
+    {
+     "name": "Speed",
+     "code": "necExt:F10A:FB04"
+    },
+    {
+     "name": "Sound",
+     "code": "necExt:F10A:FD02"
+    },
+    {
+     "name": "Strobe",
+     "code": "necExt:F10A:FC03"
+    },
+    {
+     "name": "Sensitivity",
+     "code": "necExt:F10A:FA05"
+    },
+    {
+     "name": "Fade",
+     "code": "necExt:F10A:F708"
+    },
+    {
+     "name": "Percent",
+     "code": "necExt:F10A:F906"
+    }
+   ]
+  },
+  {
+   "id": "sibrille-desk-lamp",
+   "names": [
+    "SIBRILLE Desk Lamp"
+   ],
+   "buttons": [
+    {
+     "name": "Power on",
+     "code": "nec:22:11"
+    },
+    {
+     "name": "Power off",
+     "code": "nec:22:11"
+    },
+    {
+     "name": "Timer 15m",
+     "code": "nec:22:1D"
+    },
+    {
+     "name": "Max 100pct",
+     "code": "nec:22:03"
+    },
+    {
+     "name": "Brightness up",
+     "code": "nec:22:18"
+    },
+    {
+     "name": "Brightness dn",
+     "code": "nec:22:1F"
+    },
+    {
+     "name": "White",
+     "code": "nec:22:07"
+    },
+    {
+     "name": "Yellow",
+     "code": "nec:22:0F"
+    },
+    {
+     "name": "Daylight Mode",
+     "code": "nec:22:19"
+    },
+    {
+     "name": "Work Mode",
+     "code": "nec:22:16"
+    },
+    {
+     "name": "Relax Mode",
+     "code": "nec:22:12"
+    },
+    {
+     "name": "Warm Mid",
+     "code": "nec:22:0A"
+    },
+    {
+     "name": "Night Light",
+     "code": "nec:22:0C"
+    }
+   ]
+  },
+  {
+   "id": "tween-light-oria",
+   "names": [
+    "Tween Light Oria"
+   ],
+   "buttons": [
+    {
+     "name": "Power",
+     "code": "nec:B2:DC"
+    },
+    {
+     "name": "Toogle light-ambiente",
+     "code": "nec:B2:CE"
+    },
+    {
+     "name": "Sleep",
+     "code": "nec:B2:82"
+    },
+    {
+     "name": "Brightness+",
+     "code": "nec:B2:CA"
+    },
+    {
+     "name": "Brightness-",
+     "code": "nec:B2:D2"
+    },
+    {
+     "name": "3000k",
+     "code": "nec:B2:C1"
+    },
+    {
+     "name": "6500k",
+     "code": "nec:B2:99"
+    },
+    {
+     "name": "RGB",
+     "code": "nec:B2:C5"
+    },
+    {
+     "name": "Fade",
+     "code": "nec:B2:80"
+    },
+    {
+     "name": "Flash",
+     "code": "nec:B2:81"
+    },
+    {
+     "name": "Smooth",
+     "code": "nec:B2:88"
+    }
+   ]
+  },
+  {
+   "id": "submersible-led-light",
+   "names": [
+    "Submersible LED Light"
+   ],
+   "buttons": [
+    {
+     "name": "Power on",
+     "code": "necExt:EF00:FC03"
+    },
+    {
+     "name": "Power off",
+     "code": "necExt:EF00:FD02"
+    },
+    {
+     "name": "Brightness up",
+     "code": "necExt:EF00:FF00"
+    },
+    {
+     "name": "Brightness dn",
+     "code": "necExt:EF00:FE01"
+    },
+    {
+     "name": "Flash",
+     "code": "necExt:EF00:F40B"
+    },
+    {
+     "name": "Strobe",
+     "code": "necExt:EF00:F00F"
+    },
+    {
+     "name": "Fade",
+     "code": "necExt:EF00:EC13"
+    },
+    {
+     "name": "Smooth",
+     "code": "necExt:EF00:E817"
+    },
+    {
+     "name": "Red",
+     "code": "necExt:EF00:FB04"
+    },
+    {
+     "name": "Green",
+     "code": "necExt:EF00:FA05"
+    },
+    {
+     "name": "Blue",
+     "code": "necExt:EF00:F906"
+    },
+    {
+     "name": "White",
+     "code": "necExt:EF00:F807"
+    },
+    {
+     "name": "Orange Red",
+     "code": "necExt:EF00:F708"
+    },
+    {
+     "name": "Lime Green",
+     "code": "necExt:EF00:F609"
+    },
+    {
+     "name": "Royal Blue",
+     "code": "necExt:EF00:F50A"
+    },
+    {
+     "name": "Dark Orange",
+     "code": "necExt:EF00:F30C"
+    },
+    {
+     "name": "Turquoise",
+     "code": "necExt:EF00:F20D"
+    },
+    {
+     "name": "Purple",
+     "code": "necExt:EF00:F10E"
+    },
+    {
+     "name": "Bisque",
+     "code": "necExt:EF00:EF10"
+    },
+    {
+     "name": "Sea Green",
+     "code": "necExt:EF00:EE11"
+    },
+    {
+     "name": "Rebecca Purple",
+     "code": "necExt:EF00:ED12"
+    },
+    {
+     "name": "Yellow",
+     "code": "necExt:EF00:EB14"
+    },
+    {
+     "name": "Teal",
+     "code": "necExt:EF00:EA15"
+    },
+    {
+     "name": "Pink",
+     "code": "necExt:EF00:E916"
+    }
+   ]
+  }
+ ]
+}

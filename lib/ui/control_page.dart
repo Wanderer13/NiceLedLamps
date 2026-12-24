@@ -2,10 +2,13 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../ble/lamp_connection.dart';
 import '../ble/lamp_registry.dart';
+import '../patterns/own_mode.dart';
 import '../patterns/software_patterns.dart';
 import '../protocol/lamp_models.dart';
-import 'color_wheel.dart';
+import 'mode_controls.dart';
+import 'own_mode_page.dart';
 
 class ControlPage extends StatefulWidget {
   const ControlPage({super.key, required this.registry});
@@ -54,7 +57,12 @@ class ControlPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final showWhite = registry.targets.isNotEmpty;
     final steady = registry.activePattern == null && registry.colorNeeded;
-    final showColor = registry.connected.isNotEmpty && registry.colorNeeded;
+    final mode = registry.activePattern;
+    final own = registry.activeOwnMode;
+    final palette = registry.editsModeColors;
+    final showColor =
+        registry.connected.isNotEmpty && (registry.colorNeeded || palette);
+    final small = Theme.of(context).textTheme.bodySmall;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -103,10 +111,16 @@ class ControlPanel extends StatelessWidget {
               ? null
               : (value) => registry.applySpeed(value.round()),
         ),
-        const SizedBox(height: 8),
+        Text(
+          registry.modeDims
+              ? 'Each mode keeps its own brightness and speed.'
+              : 'Each mode keeps its own speed. This lamp cannot dim its modes.',
+          style: small,
+        ),
+        const SizedBox(height: 12),
         Text('Mode', style: Theme.of(context).textTheme.titleMedium),
         const SizedBox(height: 8),
-        _RhythmGroup(
+        ChipGroup(
           title: 'Solid',
           children: [
             FilterChip(
@@ -119,7 +133,7 @@ class ControlPanel extends StatelessWidget {
           ],
         ),
         for (final category in phoneRhythmCategories)
-          _RhythmGroup(
+          ChipGroup(
             title: category.name,
             children: [
               for (final pattern in category.patterns)
@@ -138,109 +152,94 @@ class ControlPanel extends StatelessWidget {
                 ),
             ],
           ),
-        if (registry.activePattern == SoftwarePattern.pace) ...[
-          Text(
-            registry.paceLineHint,
-            style: Theme.of(context).textTheme.bodySmall,
+        if (registry.activeLamp case final lamp?) ...[
+          ChipGroup(
+            title: 'My modes',
+            children: [
+              for (final item in registry.ownModes)
+                FilterChip(
+                  label: Text(item.name),
+                  selected: own?.id == item.id,
+                  onSelected: (selected) => unawaited(
+                    selected ? registry.startOwnMode(item) : registry.stopPattern(),
+                  ),
+                ),
+              ActionChip(
+                avatar: const Icon(Icons.add),
+                label: const Text('New mode'),
+                onPressed: () => _edit(context, lamp),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
+          if (own != null)
+            Row(
+              children: [
+                Expanded(
+                  child: Text(own.name, style: Theme.of(context).textTheme.titleMedium),
+                ),
+                TextButton(
+                  onPressed: () => _edit(context, lamp, own),
+                  child: const Text('Edit'),
+                ),
+                TextButton(
+                  onPressed: () => _delete(context, own),
+                  child: const Text('Delete'),
+                ),
+              ],
+            ),
         ],
-        if (registry.activePattern == SoftwarePattern.tree) ...[
-          Text(
-            'Tree twinkles green, red, gold, and warm white. Speed sets how fast the lights blink.',
-            style: Theme.of(context).textTheme.bodySmall,
+        if (mode != null) ...[
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${mode.label} settings',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              TextButton(
+                onPressed: registry.modeChanged ? registry.resetMode : null,
+                child: const Text('Reset'),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-        ],
-        if (registry.activePattern == SoftwarePattern.snow) ...[
-          Text(
-            'Snow sparkles white and ice blue. Speed sets the sparkle rate.',
-            style: Theme.of(context).textTheme.bodySmall,
+          if (_hint(mode) case final hint?) ...[
+            Text(hint, style: small),
+            const SizedBox(height: 8),
+          ],
+          ModeOptionControls(
+            options: registry.modeOptions,
+            pattern: mode,
+            settings: registry.modeSettings,
+            onReverse: registry.applyModeReverse,
+            onStyle: registry.applyModeStyle,
+            onStep: registry.applyModeStep,
+            onDensity: registry.applyModeDensity,
           ),
-          const SizedBox(height: 8),
-        ],
-        if (registry.activePattern == SoftwarePattern.holly) ...[
-          Text(
-            'Holly runs red and green along the strip. Speed sets how fast the colors move.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 8),
         ],
         if (showColor) ...[
           const SizedBox(height: 8),
           Text(
-            registry.activePattern == SoftwarePattern.pace ? 'Pace colors' : 'Color',
+            palette && registry.maxColors > 1 ? '${mode!.label} colors' : 'Color',
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
-          if (registry.activePattern == SoftwarePattern.pace) ...[
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (var i = 0; i < registry.paceColors.length; i++)
-                  ChoiceChip(
-                    label: Text('Color ${i + 1}'),
-                    selected: registry.paceSlot == i,
-                    avatar: CircleAvatar(
-                      backgroundColor: Color.fromARGB(
-                        255,
-                        registry.paceColors[i].r,
-                        registry.paceColors[i].g,
-                        registry.paceColors[i].b,
-                      ),
-                    ),
-                    onSelected: registry.targets.isEmpty
-                        ? null
-                        : (_) => registry.selectPaceSlot(i),
-                  ),
-                ActionChip(
-                  label: const Text('Add color'),
-                  onPressed: registry.targets.isEmpty ||
-                          registry.paceColors.length >=
-                              SoftwarePatternEngine.maxPaceColors
-                      ? null
-                      : () => registry.addPaceColor(),
-                ),
-                if (registry.paceColors.length >
-                    SoftwarePatternEngine.minPaceColors)
-                  ActionChip(
-                    label: const Text('Remove color'),
-                    onPressed: registry.targets.isEmpty
-                        ? null
-                        : () => registry.removePaceColor(),
-                  ),
-              ],
+          if (palette && registry.maxColors > 1) ...[
+            PaletteChips(
+              colors: registry.modeColors,
+              slot: registry.colorSlot,
+              minColors: registry.minColors,
+              maxColors: registry.maxColors,
+              onSelect: registry.selectColorSlot,
+              onAdd: registry.addModeColor,
+              onRemove: registry.removeModeColor,
             ),
             const SizedBox(height: 8),
           ],
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final preset in _presets)
-                ChoiceChip(
-                  label: Text(preset.name),
-                  selected: registry.color.hex == preset.color.hex,
-                  avatar: CircleAvatar(
-                    backgroundColor: Color.fromARGB(
-                      255,
-                      preset.color.r,
-                      preset.color.g,
-                      preset.color.b,
-                    ),
-                  ),
-                  onSelected: registry.targets.isEmpty
-                      ? null
-                      : (_) => registry.applyColor(preset.color),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          ColorWheel(
+          ColorPicker(
             color: registry.color,
-            onChanged: (color) => registry.applyColor(color, immediate: false),
-            onChangeEnd: (color) => registry.applyColor(color),
+            enabled: registry.targets.isNotEmpty,
+            onChanged: registry.applyColor,
           ),
         ],
         if (showWhite) ...[
@@ -336,6 +335,55 @@ class ControlPanel extends StatelessWidget {
         ],
       ],
     );
+  }
+
+  void _edit(BuildContext context, ConnectedLamp lamp, [OwnMode? mode]) {
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => OwnModePage(registry: registry, lamp: lamp, mode: mode),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _delete(BuildContext context, OwnMode mode) async {
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Delete ${mode.name}?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (sure == true) await registry.deleteOwnMode(mode.id);
+  }
+
+  String? _hint(SoftwarePattern mode) {
+    if (mode == SoftwarePattern.pace) return registry.paceLineHint;
+    if (!registry.editsModeColors) {
+      return registry.colorNeeded
+          ? 'This lamp plays ${mode.label} in its own colors. Picking a color switches to Steady.'
+          : 'This lamp plays ${mode.label} in its own colors.';
+    }
+    if (registry.modeColorsChanged) return null;
+    return switch (mode) {
+      SoftwarePattern.tree =>
+        'Tree twinkles green, red, gold, and warm white. Speed sets how fast the lights blink.',
+      SoftwarePattern.snow =>
+        'Snow sparkles white and ice blue. Speed sets the sparkle rate.',
+      SoftwarePattern.holly =>
+        'Holly runs red and green along the strip. Speed sets how fast the colors move.',
+      _ => null,
+    };
   }
 }
 
@@ -448,49 +496,3 @@ class _LedCountCardState extends State<_LedCountCard> {
     );
   }
 }
-
-class _RhythmGroup extends StatelessWidget {
-  const _RhythmGroup({required this.title, required this.children});
-
-  final String title;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: children,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Preset {
-  const _Preset(this.name, this.color);
-
-  final String name;
-  final RgbColor color;
-}
-
-const List<_Preset> _presets = [
-  _Preset('Red', RgbColor(255, 0, 0)),
-  _Preset('Orange', RgbColor(255, 120, 0)),
-  _Preset('Yellow', RgbColor(255, 220, 0)),
-  _Preset('Green', RgbColor(0, 200, 40)),
-  _Preset('Cyan', RgbColor(0, 180, 255)),
-  _Preset('Blue', RgbColor(40, 60, 255)),
-  _Preset('Purple', RgbColor(180, 0, 255)),
-  _Preset('Pink', RgbColor(255, 80, 160)),
-  _Preset('Warm', RgbColor(255, 170, 90)),
-  _Preset('White', RgbColor(255, 255, 255)),
-];

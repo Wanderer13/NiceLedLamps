@@ -1,7 +1,7 @@
 name: led_control
 description: Control Chinese LED lamps and garlands over Bluetooth and Wi-Fi.
 publish_to: "none"
-version: 1.4.0+7
+version: 1.6.0+9
 
 environment:
   sdk: ^3.14.4
@@ -22,3 +22,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/ir_remotes.json

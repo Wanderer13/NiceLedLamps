@@ -4,13 +4,15 @@ import 'package:material_ui/material_ui.dart';
 
 import 'ble/keep_alive.dart';
 import 'ble/lamp_registry.dart';
+import 'ir/ir_controller.dart';
 import 'ui/home_shell.dart';
 
 class LedApp extends StatefulWidget {
-  const LedApp({super.key, this.autoScan = true, this.registry});
+  const LedApp({super.key, this.autoScan = true, this.registry, this.infrared});
 
   final bool autoScan;
   final LampRegistry? registry;
+  final IrController? infrared;
 
   @override
   State<LedApp> createState() => _LedAppState();
@@ -19,6 +21,7 @@ class LedApp extends StatefulWidget {
 class _LedAppState extends State<LedApp> with WidgetsBindingObserver {
   late final LampRegistry _registry;
   late final bool _ownsRegistry;
+  late final IrController _infrared = widget.infrared ?? IrController();
 
   @override
   void initState() {
@@ -27,6 +30,7 @@ class _LedAppState extends State<LedApp> with WidgetsBindingObserver {
     _registry = widget.registry ?? LampRegistry();
     WidgetsBinding.instance.addObserver(this);
     LampKeepAlive.listen(_registry.handleKeepAliveHeartbeat);
+    unawaited(_infrared.load());
   }
 
   @override
@@ -40,6 +44,7 @@ class _LedAppState extends State<LedApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     if (_ownsRegistry) _registry.dispose();
+    if (widget.infrared == null) _infrared.dispose();
     super.dispose();
   }
 
@@ -56,7 +61,11 @@ class _LedAppState extends State<LedApp> with WidgetsBindingObserver {
           brightness: Brightness.dark,
         ),
       ),
-      home: HomeShell(registry: _registry, autoScan: widget.autoScan),
+      home: HomeShell(
+        registry: _registry,
+        infrared: _infrared,
+        autoScan: widget.autoScan,
+      ),
     );
   }
 }

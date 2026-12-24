@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 
 import '../patterns/lamp_modes.dart';
+import '../patterns/mode_settings.dart';
+import '../patterns/own_mode.dart';
 import '../patterns/software_patterns.dart';
 import '../permissions/app_permissions.dart';
 import '../protocol/lamp_models.dart';
@@ -41,7 +43,11 @@ class VisibleLamp {
 }
 
 class LampRegistry extends ChangeNotifier {
-  LampRegistry({LampStore? store}) : _store = store ?? PrefsLampStore();
+  LampRegistry({LampStore? store, OwnModeStore? ownModeStore})
+    : _store = store ?? PrefsLampStore(),
+      // A caller that swaps the garland store wants nothing saved on the phone.
+      _ownModeStore = ownModeStore ??
+          (store == null ? PrefsOwnModeStore() : MemoryOwnModeStore());
 
   static const int maxBleConnections = 6;
 
@@ -49,6 +55,11 @@ class LampRegistry extends ChangeNotifier {
   static const Duration _updateGap = Duration(milliseconds: 150);
 
   final LampStore _store;
+  final OwnModeStore _ownModeStore;
+  List<OwnMode> _ownModes = const [];
+
+  /// The light to go back to when the mode editor is closed without saving.
+  ({String id, SavedLamp light, OwnMode? own})? _beforeEditing;
   final BleScanner _scanner = BleScanner();
   final BleLampConnector _bleConnector = BleLampConnector();
   final WifiLampDiscovery _wifiDiscovery = WifiLampDiscovery();
@@ -144,17 +155,82 @@ class LampRegistry extends ChangeNotifier {
   RgbColor get color {
     final lamp = activeLamp;
     if (lamp == null) return const RgbColor(255, 140, 32);
-    if (activePattern == SoftwarePattern.pace) {
-      final slot = lamp.paceSlot.clamp(0, lamp.paceColors.length - 1);
-      return lamp.paceColors[slot];
+    return editsModeColors ? modeColors[colorSlot] : lamp.color;
+  }
+
+  /// Whether the active mode has its own color list to edit. Pace always does.
+  bool get editsModeColors {
+    final lamp = activeLamp;
+    final pattern = lamp?.pattern;
+    if (lamp == null || pattern == null) return false;
+    return pattern == SoftwarePattern.pace || lamp.usesColor(pattern);
+  }
+
+  /// The colors of the active mode.
+  List<RgbColor> get modeColors {
+    final lamp = activeLamp;
+    final pattern = lamp?.pattern;
+    return lamp == null || pattern == null ? const [] : lamp.colorsFor(pattern);
+  }
+
+  int get colorSlot {
+    final last = modeColors.length - 1;
+    return last < 0 ? 0 : (activeLamp?.colorSlot ?? 0).clamp(0, last);
+  }
+
+  int get minColors {
+    final pattern = activePattern;
+    return pattern == null ? 1 : minModeColors(pattern);
+  }
+
+  int get maxColors {
+    final lamp = activeLamp;
+    final pattern = lamp?.pattern;
+    if (lamp == null || pattern == null) return 1;
+    if (pattern == SoftwarePattern.pace) return SoftwarePatternEngine.maxPaceColors;
+    return maxModeColors(lamp.family, pattern, melk: lamp.isMelk);
+  }
+
+  /// What was changed for the active mode.
+  ModeSettings get modeSettings =>
+      activeLamp?.modes[activePattern] ?? const ModeSettings();
+
+  Set<ModeOption> get modeOptions {
+    final lamp = activeLamp;
+    final pattern = lamp?.pattern;
+    return lamp == null || pattern == null
+        ? const {}
+        : modeOptionsFor(lamp.family, pattern);
+  }
+
+  bool get modeColorsChanged {
+    final lamp = activeLamp;
+    final pattern = lamp?.pattern;
+    if (lamp == null || pattern == null) return false;
+    final usual = defaultModeColors(pattern, color: lamp.color);
+    final now = lamp.colorsFor(pattern);
+    if (now.length != usual.length) return true;
+    for (var i = 0; i < now.length; i++) {
+      if (now[i].hex != usual[i].hex) return true;
     }
-    return lamp.color;
+    return false;
+  }
+
+  /// Whether the active mode has anything to reset.
+  bool get modeChanged =>
+      activePattern != null &&
+      (modeColorsChanged || (activeLamp?.modes.containsKey(activePattern) ?? false));
+
+  /// False when the active mode has one fixed brightness on this lamp.
+  bool get modeDims {
+    final lamp = activeLamp;
+    if (lamp == null || (lamp.pattern == null && lamp.own == null)) return true;
+    return lampDimsModes(lamp.family);
   }
 
   List<RgbColor> get paceColors =>
       activeLamp?.paceColors ?? SoftwarePatternEngine.defaultPaceColors;
 
-  int get paceSlot => activeLamp?.paceSlot ?? 0;
   int get brightness => activeLamp?.brightness ?? 100;
   int get white => activeLamp?.white ?? 0;
   int get speed => activeLamp?.speed ?? 60;
@@ -504,7 +580,11 @@ class LampRegistry extends ChangeNotifier {
         lamp.ledCountReady = true;
       }
       _copySavedOnto(lamp, saved);
-      lamp.paceSlot = previous?.paceSlot ?? 0;
+      lamp.colorSlot = previous?.colorSlot ?? 0;
+      if (previous?.own != null) {
+        lamp.own = previous!.own; // It may be an edit that is not saved yet.
+        lamp.colorNeeded = false;
+      }
     }
     lamp.reachable = true;
     _waiting.remove(lamp.id);
@@ -669,6 +749,8 @@ class LampRegistry extends ChangeNotifier {
   }
 
   Future<void> _sendLook(ConnectedLamp lamp) {
+    final own = lamp.own;
+    if (own != null) return lamp.playOwn(own);
     final pattern = lamp.pattern;
     if (pattern != null) return lamp.playPattern(pattern);
     final modeId = lamp.activeModeId;
@@ -685,25 +767,49 @@ class LampRegistry extends ChangeNotifier {
   }) async {
     notifyListeners();
     final sending = _push(lamp, changes);
-    if (save) await _persistRemembered();
+    if (save) {
+      if (lamp.own != null) await _ownModeStore.save(_ownModes);
+      await _persistRemembered();
+    }
     await sending;
   }
 
-  /// A new look also turns the lamp on.
-  Future<void> _applyLook(ConnectedLamp lamp, {bool save = true}) {
+  /// A new look also turns the lamp on. [dimmed] says its brightness changed too.
+  Future<void> _applyLook(ConnectedLamp lamp, {bool save = true, bool dimmed = false}) {
     final wasOff = !lamp.powerOn;
     lamp.powerOn = true;
     return _apply(
       lamp,
-      wasOff ? _Change.values : const [_Change.look],
+      wasOff ? _Change.values : [_Change.look, if (dimmed) _Change.brightness],
       save: save,
     );
   }
 
-  void _setSteady(ConnectedLamp lamp) {
-    lamp.pattern = null;
+  /// Switches to [pattern], or to the steady light for null, and brings back
+  /// what was set for it. A mode nobody has adjusted keeps the current values.
+  /// Returns whether the brightness changed.
+  bool _enter(ConnectedLamp lamp, SoftwarePattern? pattern) {
+    if (lamp.pattern != pattern) lamp.colorSlot = 0;
+    lamp.pattern = pattern;
+    lamp.own = null;
     lamp.activeModeId = null;
-    lamp.colorNeeded = true;
+    lamp.colorNeeded = pattern?.needsColor ?? true;
+    final own = lamp.modes[pattern];
+    final before = lamp.brightness;
+    lamp.brightness = own?.brightness ?? before;
+    lamp.speed = own?.speed ?? lamp.speed;
+    return lamp.brightness != before;
+  }
+
+  /// Saves a change for the active mode only.
+  void _keep(ConnectedLamp lamp, ModeSettings Function(ModeSettings) change) {
+    if (lamp.activeModeId != null) return;
+    final own = lamp.own;
+    if (own != null) {
+      _replaceOwnMode(own.withSettings(change(own.settings)));
+      return;
+    }
+    lamp.modes[lamp.pattern] = change(lamp.modes[lamp.pattern] ?? const ModeSettings());
   }
 
   Future<void> applyPower(bool on) async {
@@ -716,72 +822,106 @@ class LampRegistry extends ChangeNotifier {
   Future<void> applySolidColor() async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    _setSteady(lamp);
+    final dimmed = _enter(lamp, null);
     lamp.white = 0;
-    await _applyLook(lamp);
+    await _applyLook(lamp, dimmed: dimmed);
   }
 
-  void selectPaceSlot(int slot) {
+  void selectColorSlot(int slot) {
     final lamp = activeLamp;
-    if (lamp == null || lamp.paceColors.isEmpty) return;
-    lamp.paceSlot = slot.clamp(0, lamp.paceColors.length - 1);
+    if (lamp == null) return;
+    lamp.colorSlot = slot;
     notifyListeners();
   }
 
-  Future<void> addPaceColor([RgbColor? color]) async {
+  Future<void> addModeColor() async {
     final lamp = activeLamp;
-    if (lamp == null) return;
-    if (lamp.paceColors.length >= SoftwarePatternEngine.maxPaceColors) return;
-    lamp.paceColors.add(color ?? colorForPaceAdd(lamp));
-    lamp.paceSlot = lamp.paceColors.length - 1;
-    await _applyPacePalette(lamp);
+    final colors = modeColors;
+    if (lamp == null || !editsModeColors || colors.length >= maxColors) return;
+    await _applyModeColors(lamp, [...colors, nextPaletteColor(colors)], slot: colors.length);
   }
 
-  Future<void> removePaceColor() async {
+  Future<void> removeModeColor() async {
     final lamp = activeLamp;
-    if (lamp == null) return;
-    if (lamp.paceColors.length <= SoftwarePatternEngine.minPaceColors) return;
-    final slot = lamp.paceSlot.clamp(0, lamp.paceColors.length - 1);
-    lamp.paceColors.removeAt(slot);
-    lamp.paceSlot = slot.clamp(0, lamp.paceColors.length - 1);
-    await _applyPacePalette(lamp);
+    final colors = modeColors;
+    if (lamp == null || !editsModeColors || colors.length <= minColors) return;
+    final slot = colorSlot;
+    await _applyModeColors(lamp, [...colors]..removeAt(slot), slot: slot);
   }
 
-  Future<void> _applyPacePalette(ConnectedLamp lamp, {bool save = true}) {
-    final played = lamp.pattern == SoftwarePattern.pace &&
-        lamp.usesColor(SoftwarePattern.pace);
-    if (played) return _applyLook(lamp, save: save);
+  Future<void> _applyModeColors(
+    ConnectedLamp lamp,
+    List<RgbColor> colors, {
+    required int slot,
+    bool save = true,
+  }) {
+    final pattern = lamp.pattern!;
+    lamp.setColorsFor(pattern, colors);
+    lamp.colorSlot = slot.clamp(0, colors.length - 1);
+    // Some lamps play Pace in fixed colors, so there is nothing to send.
+    if (lamp.usesColor(pattern)) return _applyLook(lamp, save: save);
     return _apply(lamp, const [], save: save);
-  }
-
-  RgbColor colorForPaceAdd(ConnectedLamp lamp) {
-    const extras = [
-      RgbColor(0, 180, 255),
-      RgbColor(255, 80, 160),
-      RgbColor(255, 255, 255),
-      RgbColor(255, 170, 90),
-    ];
-    for (final color in extras) {
-      if (lamp.paceColors.every((item) => item.hex != color.hex)) return color;
-    }
-    return extras[lamp.paceColors.length % extras.length];
   }
 
   /// Uses [next] for the selected lamp. Pass `immediate: false` while dragging.
   Future<void> applyColor(RgbColor next, {bool immediate = true}) async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    final pattern = lamp.pattern;
-    if (pattern == SoftwarePattern.pace) {
-      final slot = lamp.paceSlot.clamp(0, lamp.paceColors.length - 1);
-      lamp.paceColors[slot] = next;
-      await _applyPacePalette(lamp, save: immediate);
+    if (editsModeColors) {
+      final slot = colorSlot;
+      await _applyModeColors(
+        lamp,
+        [...modeColors]..[slot] = next,
+        slot: slot,
+        save: immediate,
+      );
       return;
     }
+    final dimmed = _enter(lamp, null);
     lamp.color = next;
     lamp.white = 0;
-    if (pattern == null || !lamp.usesColor(pattern)) _setSteady(lamp);
-    await _applyLook(lamp, save: immediate);
+    await _applyLook(lamp, save: immediate, dimmed: dimmed);
+  }
+
+  Future<void> applyModeReverse(bool reverse) =>
+      _applyOption((own) => own.copyWith(reverse: reverse));
+
+  /// Pass `immediate: false` while dragging.
+  Future<void> applyModeDensity(int density, {bool immediate = true}) => _applyOption(
+    (own) => own.copyWith(density: density.clamp(1, 100)),
+    save: immediate,
+  );
+
+  Future<void> applyModeStyle(int style) =>
+      _applyOption((own) => own.copyWith(style: style));
+
+  Future<void> applyModeStep(PaletteStep step) =>
+      _applyOption((own) => own.copyWith(step: step));
+
+  Future<void> _applyOption(
+    ModeSettings Function(ModeSettings) change, {
+    bool save = true,
+  }) async {
+    final lamp = activeLamp;
+    if (lamp == null || lamp.pattern == null) return;
+    _keep(lamp, change);
+    await _applyLook(lamp, save: save);
+  }
+
+  /// Puts the active mode back to its usual look, full brightness and 60% speed.
+  Future<void> resetMode() async {
+    final lamp = activeLamp;
+    final pattern = lamp?.pattern;
+    if (lamp == null || pattern == null) return;
+    lamp.modes.remove(pattern);
+    if (pattern == SoftwarePattern.pace) {
+      lamp.paceColors = List<RgbColor>.from(SoftwarePatternEngine.defaultPaceColors);
+    }
+    lamp.colorSlot = 0;
+    final dimmed = lamp.brightness != 100;
+    lamp.brightness = 100;
+    lamp.speed = 60;
+    await _applyLook(lamp, dimmed: dimmed);
   }
 
   ColorOrder get colorOrder => activeLamp?.colorOrder ?? ColorOrder.rgb;
@@ -797,23 +937,14 @@ class LampRegistry extends ChangeNotifier {
   /// The colors this lamp gets for the active mode, repeated along the strip.
   List<RgbColor> get paintPreview {
     final lamp = activeLamp;
+    final own = lamp?.own;
+    if (lamp != null && own != null) return own.picture(lamp.ledCount);
     final pattern = activePattern;
     if (lamp == null || pattern == null || !pattern.usesLampPaint) {
       return const [];
     }
-    final palette = switch (lamp.family) {
-      ProtocolFamily.lednet => segmentEffectFor(
-        pattern,
-        color: lamp.color,
-        paceColors: lamp.paceColors,
-      ).palette,
-      ProtocolFamily.magicHome => paletteEffectFor(
-        pattern,
-        color: lamp.color,
-        paceColors: lamp.paceColors,
-      )?.palette,
-      _ => null,
-    };
+    final palette = lamp.sentPalette(pattern);
+
     if (palette == null || palette.isEmpty) return const [];
     final count = showLedCount ? lamp.ledCount : palette.length;
     return [
@@ -831,15 +962,17 @@ class LampRegistry extends ChangeNotifier {
   Future<void> testColorChannel(RgbColor color) async {
     final lamp = activeLamp;
     if (lamp == null || !lamp.reachable) return;
-    _setSteady(lamp);
-    await applyColor(color);
+    _enter(lamp, null);
+    lamp.color = color;
+    lamp.white = 0;
+    await _applyLook(lamp, dimmed: true);
   }
 
   Future<void> applyLedCountOverride(int count) async {
     final lamp = activeLamp;
     if (lamp == null) return;
     lamp.applyLedCountOverride(count);
-    await _apply(lamp, const []);
+    await _applyLedCount(lamp);
   }
 
   Future<void> useLampLedCount() async {
@@ -849,8 +982,12 @@ class LampRegistry extends ChangeNotifier {
     if (lamp.reachable && lamp.family == ProtocolFamily.lednet) {
       await lamp.queryLedCount();
     }
-    await _apply(lamp, const []);
+    await _applyLedCount(lamp);
   }
+
+  /// A picture on single LEDs has to be painted again at the new length.
+  Future<void> _applyLedCount(ConnectedLamp lamp) =>
+      _apply(lamp, [if (lamp.own?.isPicture ?? false) _Change.look]);
 
   Future<void> previewBrightness(int value) => _setBrightness(value, save: false);
 
@@ -862,6 +999,7 @@ class LampRegistry extends ChangeNotifier {
     final next = value.clamp(0, 100);
     final changed = lamp.brightness != next;
     lamp.brightness = next;
+    _keep(lamp, (own) => own.copyWith(brightness: next));
     await _apply(lamp, [if (changed) _Change.brightness], save: save);
   }
 
@@ -875,6 +1013,10 @@ class LampRegistry extends ChangeNotifier {
     final next = value.clamp(0, 100);
     final changed = lamp.speed != next;
     lamp.speed = next;
+    // The steady light does not move, so it has no speed of its own.
+    if (lamp.pattern != null || lamp.own != null) {
+      _keep(lamp, (own) => own.copyWith(speed: next));
+    }
     await _apply(lamp, [if (changed) _Change.speed], save: save);
   }
 
@@ -882,15 +1024,16 @@ class LampRegistry extends ChangeNotifier {
   Future<void> applyWhite(int value, {bool immediate = true}) async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    _setSteady(lamp);
+    final dimmed = _enter(lamp, null);
     lamp.white = value.clamp(0, 255);
-    await _applyLook(lamp, save: immediate);
+    await _applyLook(lamp, save: immediate, dimmed: dimmed);
   }
 
   Future<void> applyMode(int modeId) async {
     final lamp = activeLamp;
     if (lamp == null) return;
     lamp.pattern = null;
+    lamp.own = null;
     lamp.activeModeId = modeId;
     lamp.colorNeeded = false;
     await _applyLook(lamp);
@@ -900,20 +1043,116 @@ class LampRegistry extends ChangeNotifier {
   Future<void> startPattern(SoftwarePattern pattern) async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    lamp.pattern = pattern;
-    lamp.activeModeId = null;
-    lamp.colorNeeded = pattern.needsColor;
-    await _applyLook(lamp);
+    await _applyLook(lamp, dimmed: _enter(lamp, pattern));
+
   }
 
   /// Ends the mode and returns to the steady light.
   Future<void> stopPattern() async {
     final lamp = activeLamp;
-    if (lamp == null || lamp.pattern == null) return;
-    _setSteady(lamp);
-    await _applyLook(lamp);
+    if (lamp == null || (lamp.pattern == null && lamp.own == null)) return;
+    await _applyLook(lamp, dimmed: _enter(lamp, null));
   }
 
+  /// The modes made in the app that the selected lamp can play.
+  List<OwnMode> get ownModes {
+    final lamp = activeLamp;
+    if (lamp == null) return const [];
+    return [
+      for (final mode in _ownModes)
+        if (mode.fits(lamp.family, melk: lamp.isMelk)) mode,
+    ];
+  }
+
+  OwnMode? get activeOwnMode => activeLamp?.own;
+
+  /// A name that is not taken yet.
+  String get nextOwnModeName {
+    var number = _ownModes.length + 1;
+    while (_ownModes.any((mode) => mode.name == 'My mode $number')) {
+      number++;
+    }
+    return 'My mode $number';
+  }
+
+  bool _enterOwn(ConnectedLamp lamp, OwnMode mode) {
+    final before = lamp.brightness;
+    lamp.own = mode;
+    lamp.pattern = null;
+    lamp.activeModeId = null;
+    lamp.colorNeeded = false;
+    lamp.brightness = mode.settings.brightness ?? before;
+    lamp.speed = mode.settings.speed ?? lamp.speed;
+    return lamp.brightness != before;
+  }
+
+  void _replaceOwnMode(OwnMode mode) {
+    _ownModes = [
+      for (final item in _ownModes) item.id == mode.id ? mode : item,
+    ];
+    for (final lamp in _connected.values) {
+      if (lamp.own?.id == mode.id) lamp.own = mode;
+    }
+  }
+
+  Future<void> startOwnMode(OwnMode mode) async {
+    final lamp = activeLamp;
+    if (lamp == null) return;
+    await _applyLook(lamp, dimmed: _enterOwn(lamp, mode));
+  }
+
+  /// Shows an unsaved mode on the garland while it is being edited.
+  Future<void> previewOwnMode(String lampId, OwnMode mode) async {
+    final lamp = _connected[lampId];
+    if (lamp == null) return;
+    _beforeEditing ??= (id: lampId, light: _snapshot(lamp), own: lamp.own);
+    await _applyLook(lamp, save: false, dimmed: _enterOwn(lamp, mode));
+  }
+
+  /// Brings back the light from before the editor was opened.
+  Future<void> cancelOwnPreview() async {
+    final before = _beforeEditing;
+    _beforeEditing = null;
+    final lamp = before == null ? null : _connected[before.id];
+    if (before == null || lamp == null) return;
+    _copySavedOnto(lamp, before.light);
+    lamp.own = before.own;
+    if (before.own != null) lamp.colorNeeded = false;
+    await _apply(lamp, _Change.values);
+  }
+
+  /// Saves a new or edited mode and plays it on the lamp it was made on.
+  Future<void> saveOwnMode(String lampId, OwnMode mode) async {
+    _beforeEditing = null;
+    if (_ownModes.any((item) => item.id == mode.id)) {
+      _replaceOwnMode(mode);
+    } else {
+      _ownModes = [..._ownModes, mode];
+    }
+    await _ownModeStore.save(_ownModes);
+    final lamp = _connected[lampId];
+    if (lamp == null) {
+      notifyListeners();
+      return;
+    }
+    await _applyLook(lamp, dimmed: _enterOwn(lamp, mode));
+  }
+
+  /// Deletes a mode. Lamps that play it go back to the steady light.
+  Future<void> deleteOwnMode(String id) async {
+    _ownModes = [for (final mode in _ownModes) if (mode.id != id) mode];
+    await _ownModeStore.save(_ownModes);
+    final playing = [
+      for (final lamp in _connected.values)
+        if (lamp.own?.id == id) lamp,
+    ];
+    for (final lamp in playing) {
+      final dimmed = _enter(lamp, null);
+      // A lamp that is off stays off.
+      await (lamp.powerOn ? _applyLook(lamp, dimmed: dimmed) : _apply(lamp, const []));
+    }
+    notifyListeners();
+  }
   void _rememberWifi(MagicHomeDevice device) {
     final existing = _visible[device.ip];
     _rememberOrder(device.ip);
@@ -1054,11 +1293,13 @@ class LampRegistry extends ChangeNotifier {
     lamp.powerOn = saved.powerOn;
     lamp.activeModeId = saved.modeId;
     lamp.pattern = saved.pattern;
+    lamp.own = _ownModes.where((mode) => mode.id == saved.ownModeId).firstOrNull;
     lamp.colorOrder = saved.colorOrder;
     lamp.applyLedCountOverride(saved.ledCountOverride);
+    lamp.modes = Map.of(saved.modes);
     if (saved.pattern != null) {
       lamp.colorNeeded = saved.pattern!.needsColor;
-    } else if (saved.modeId != null) {
+    } else if (saved.modeId != null || lamp.own != null) {
       lamp.colorNeeded = false;
     } else {
       lamp.colorNeeded = true;
@@ -1117,6 +1358,7 @@ class LampRegistry extends ChangeNotifier {
   }
 
   Future<void> _loadRemembered() async {
+    _ownModes = await _ownModeStore.load();
     _remembered
       ..clear()
       ..addEntries([
@@ -1141,6 +1383,8 @@ class LampRegistry extends ChangeNotifier {
       pattern: lamp.pattern,
       colorOrder: lamp.colorOrder,
       ledCountOverride: lamp.ledCountOverride,
+      modes: Map.of(lamp.modes),
+      ownModeId: lamp.own?.id,
     );
   }
 

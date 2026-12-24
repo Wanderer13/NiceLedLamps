@@ -3,13 +3,21 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../ble/lamp_registry.dart';
+import '../ir/ir_controller.dart';
 import '../protocol/lamp_models.dart';
 import 'control_page.dart';
+import 'ir_section.dart';
 
 class ScanPage extends StatefulWidget {
-  const ScanPage({super.key, required this.registry, this.autoScan = true});
+  const ScanPage({
+    super.key,
+    required this.registry,
+    required this.infrared,
+    this.autoScan = true,
+  });
 
   final LampRegistry registry;
+  final IrController infrared;
   final bool autoScan;
 
   @override
@@ -131,6 +139,7 @@ class _ScanPageState extends State<ScanPage> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
+          IrGarlandList(infrared: widget.infrared),
           if (connectedCount > 0) ...[
             const SizedBox(height: 20),
             ControlPanel(registry: registry),
@@ -187,6 +196,7 @@ class _ScanPageState extends State<ScanPage> {
               ),
             ],
           ),
+          IrAddTile(infrared: widget.infrared),
         ],
       ),
     );

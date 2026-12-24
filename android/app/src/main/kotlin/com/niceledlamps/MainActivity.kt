@@ -70,6 +70,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        InfraredChannel.register(flutterEngine.dartExecutor.binaryMessenger, applicationContext)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "niceledlamps/keep_alive")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

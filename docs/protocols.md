@@ -103,7 +103,7 @@ This unit uses the segment command set:
 | Power off | `3B 24 …` plus checksum |
 | Solid color | `E1 03 00 14 00 00 14` then 20 entries of `A1 hueSat brightness` |
 | Segment colors | the same `E1 03` frame, with a separate hue, saturation, and brightness for each segment |
-| LED paint | `E1 0D motion direction density speed 00` then packed hue/sat, value, `64`, and an LED mask. Not used since 1.4.0 |
+| LED paint | `E1 0D motion direction density speed 00` then packed hue/sat, value, `64`, and an LED mask. Used by own modes |
 | State query | `EA 81 8A 8B`. Byte 6 is power (`23` on), byte 7 the kind of light (`24` color, `25` effect, `66` paint), byte 8 the effect, bytes 17–18 LEDs per segment, byte 23 the segment count |
 | Effect | `E1 01 00 brightness mode variant direction density speed 00 A1 00 00 00 count` then `A1 hueSat value` per color |
 
@@ -134,6 +134,25 @@ The color-command length comes from the model byte in the state reply. Models `0
 
 The controller accepts one TCP connection. Modes match Zengge: `0x25`–`0x38`.
 
+## Infrared remotes
+
+Infrared lives in `lib/ir/` and shares no state with the Bluetooth and Wi-Fi registry. `InfraredChannel.kt` sends the timings through Android's `ConsumerIrManager` on its own thread. Android refuses patterns longer than 2 seconds.
+
+| Protocol | Carrier | Layout |
+| --- | --- | --- |
+| NEC | 38 kHz | 9000/4500 µs header, address, inverted address, command, inverted command, low bit first |
+| Extended NEC | 38 kHz | The same timings with two free address bytes and two command bytes |
+| Samsung32 | 38 kHz | 4500/4500 µs header, address twice, command, inverted command |
+| RC5 | 36 kHz | Manchester code with 889 µs halves and a toggle bit |
+| Raw | from the file | Recorded timings. A recorded NEC signal is turned into a clean NEC code |
+
+Published Arduino codes such as `0xF720DF` list the bits in sending order, so each byte is reversed here: address `00 EF`, command `04`. Most LED remotes use address `00` or `00 EF`.
+
+The bundled remotes are in `assets/ir_remotes.json`, built by `tool/build_ir_library.dart`:
+
+- The 6, 9, 21, 24, 40, and 44-key sets come from the code list in WLED (`wled00/ir_codes.h`), and the 13-key set from irplus-codes issue 507.
+- Brand remotes come from [Flipper-IRDB](https://github.com/Lucaslhm/Flipper-IRDB). Only files added since its CC0 licence commit `2319685` are bundled. The tool lists the files it leaves out.
+
 ## Modes
 
 The phone sends one command and the lamp animates it. Nothing is streamed, so a mode cannot flicker with the Bluetooth link. The mapping is in `lib/patterns/lamp_modes.dart`.
@@ -158,6 +177,18 @@ The phone sends one command and the lamp animates it. Nothing is streamed, so a 
 | Snow | 13, snow palette | scene 23 |
 
 ELK-BLEDOM, Triones, and Magic Blue light as one piece, so they use the closest built-in fade, jump, or strobe. Magic Home stores a palette with the `51` command where a mode has its own colors. MR Star uses its numbered effects.
+
+### Settings of a mode
+
+Settings are saved for each lamp and mode in `lib/patterns/mode_settings.dart`. A mode without settings sends exactly the frames of 1.4.0.
+
+- IOTBT: the direction (1 or 2), variant, and density bytes of `E1 01`. Variants 0 and 1 are used for mode 12, and 0 and 2 for mode 13, because the vendor scenes use those.
+- Magic Home: Rainbow, Fade, Wave, Rush, and Comet are numbered modes with fixed colors and brightness. Once their colors, brightness, or color change are set, they are sent as a `51` palette. Breath, Strobe, Sparkle, and Twinkle add a dark step after each color, so 8 colors fill the 16 steps.
+- MR Star: direction is `BC 07 01 00/01 55`. It is sent only once a mode has asked for reverse, because the lamp keeps it.
+
+### Own modes
+
+Own modes are in `lib/patterns/own_mode.dart` and saved under `own_modes`. A whole-garland mode uses the frames above. A picture uses `E1 0D`, one frame per color with a mask of its LEDs. All colors are first sent with motion 0 and then again with the chosen motion (1 run, 3 twinkle, 4 breathe), so the strip does not move before the picture is complete. A new speed repeats only the second part. A plain color does not replace a painted picture, so an effect is sent before it.
 
 Each lamp has one sender that always sends the latest wanted state. Changes made while a write is on its way are merged, with at least 150 ms between updates. A write times out after 2 seconds, shows an error, and does not hold back the next change. Bluetooth operations are queued per lamp.
 

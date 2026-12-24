@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../patterns/mode_settings.dart';
 import '../patterns/software_patterns.dart';
 import '../protocol/lamp_models.dart';
 
@@ -22,6 +23,8 @@ class SavedLamp {
     this.paceColors = SoftwarePatternEngine.defaultPaceColors,
     this.colorOrder = ColorOrder.rgb,
     this.ledCountOverride,
+    this.modes = const {},
+    this.ownModeId,
   });
 
   final String id;
@@ -39,6 +42,12 @@ class SavedLamp {
   final List<RgbColor> paceColors;
   final ColorOrder colorOrder;
   final int? ledCountOverride;
+
+  /// Settings kept for each mode. The null key is the steady light.
+  final Map<SoftwarePattern?, ModeSettings> modes;
+
+  /// The mode made in the app that was playing.
+  final String? ownModeId;
 
   Map<String, Object?> toJson() {
     return {
@@ -59,6 +68,8 @@ class SavedLamp {
       ],
       'colorOrder': colorOrder.name,
       'ledCountOverride': ledCountOverride,
+      'modes': modeSettingsToJson(modes),
+      'ownModeId': ownModeId,
     };
   }
 
@@ -92,6 +103,8 @@ class SavedLamp {
           _enumByName(ColorOrder.values, json['colorOrder'] as String?) ??
           ColorOrder.rgb,
       ledCountOverride: (json['ledCountOverride'] as num?)?.toInt(),
+      modes: modeSettingsFromJson(json['modes']),
+      ownModeId: json['ownModeId'] as String?,
     );
   }
 }
