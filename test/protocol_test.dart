@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:led_control/ble/lamp_registry.dart';
 import 'package:led_control/ble/lamp_store.dart';
 import 'package:led_control/patterns/builtin_modes.dart';
 import 'package:led_control/patterns/software_patterns.dart';
@@ -17,6 +18,8 @@ void main() {
     expect(ElkProtocol.color(255, 16, 0), [0x7E, 0x07, 0x05, 0x03, 255, 16, 0, 0x10, 0xEF]);
     expect(ElkProtocol.color(180, 0, 255), [0x7E, 0x07, 0x05, 0x03, 180, 0, 255, 0x10, 0xEF]);
     expect(ElkProtocol.brightness(40), [0x7E, 0x04, 0x01, 40, 0xFF, 0xFF, 0xFF, 0x00, 0xEF]);
+    expect(ElkProtocol.melkBrightness(40), [0x7E, 0x04, 0x01, 40, 0xFF, 0x00, 0xFF, 0x00, 0xEF]);
+    expect(ElkProtocol.elkBrightness(40), [0x7E, 0x00, 0x01, 40, 0xFF, 0xFF, 0x00, 0x00, 0xEF]);
     expect(ElkProtocol.mode(0x80), [0x7E, 0x05, 0x03, 0x80, 0x03, 0xFF, 0xFF, 0x00, 0xEF]);
     expect(elkModes, hasLength(29));
   });
@@ -47,6 +50,7 @@ void main() {
   test('Triones and Magic Blue share Zengge command bytes', () {
     expect(ZenggeBleProtocol.power(true), [0xCC, 0x23, 0x33]);
     expect(ZenggeBleProtocol.color(1, 2, 3), [0x56, 1, 2, 3, 0x00, 0xF0, 0xAA]);
+    expect(ZenggeBleProtocol.color(180, 0, 255), [0x56, 180, 0, 255, 0x00, 0xF0, 0xAA]);
     expect(ZenggeBleProtocol.white(20), [0x56, 0x00, 0x00, 0x00, 20, 0x0F, 0xAA]);
     expect(ZenggeBleProtocol.mode(0x25, 100), [0xBB, 0x25, 0x01, 0x44]);
     expect(zenggeModes, hasLength(20));
@@ -56,6 +60,18 @@ void main() {
     final on = MagicHomeProtocol.power(true);
     expect(on.sublist(0, 3), [0x71, 0x23, 0x0F]);
     expect(MagicHomeProtocol.checksumOk(on), isTrue);
+
+    final purple = MagicHomeProtocol.color(r: 180, g: 0, b: 255, nineByte: false);
+    expect(purple.sublist(1, 4), [180, 0, 255]);
+    expect(MagicHomeProtocol.checksumOk(purple), isTrue);
+    final custom = MagicHomeProtocol.customPattern(
+      const [RgbColor(0, 255, 0), RgbColor(0, 0, 255)],
+      speed: 100,
+    );
+    expect(custom.first, 0x51);
+    expect(custom.sublist(1, 4), [0, 255, 0]);
+    expect(MagicHomeProtocol.checksumOk(custom), isTrue);
+    expect(MagicHomeProtocol.isAddressable(0xA1), isTrue);
 
     final shortColor = MagicHomeProtocol.color(r: 10, g: 20, b: 30, nineByte: false);
     expect(shortColor, hasLength(8));
@@ -185,6 +201,18 @@ void main() {
     expect(MrStarProtocol.brightness(100), [0xBC, 0x05, 0x06, 0x03, 0xE8, 0x00, 0x00, 0x00, 0x00, 0x55]);
     expect(MrStarProtocol.mode(91), [0xBC, 0x06, 0x02, 0x00, 0x5B, 0x55]);
     expect(MrStarProtocol.speed(40), [0xBC, 0x08, 0x01, 0x28, 0x55]);
+    expect(MrStarProtocol.rgbValue(180, 0, 255), 100);
+    expect(MrStarProtocol.rgbValue(90, 0, 128), 50);
+    expect(MrStarProtocol.brightness(50)[3], 0x01);
+    expect(MrStarProtocol.brightness(50)[4], 0xF4);
+    expect(MrStarProtocol.paceModeFor(6), 91);
+    expect(MrStarProtocol.paceModeFor(2), 0x54);
+  });
+
+  test('color order remaps app red onto a GRB strip', () {
+    expect(ColorOrder.grb.apply(const RgbColor(255, 0, 0)).hex, '#00FF00');
+    expect(ColorOrder.rgb.apply(const RgbColor(180, 0, 255)).hex, '#B400FF');
+    expect(ColorOrder.bgr.apply(const RgbColor(255, 0, 0)).hex, '#0000FF');
   });
 
   test('color hex uses two digits per channel', () {
@@ -299,9 +327,10 @@ void main() {
     );
     expect(ledLine, hasLength(6));
     expect(ledLine.first.hex, '#00FF00');
+    expect(ledLine[1].hex, '#00FF00');
     expect(ledLine[3].hex, '#0000FF');
-    expect(ledLine[1].hex, isNot('#00FF00'));
-    expect(ledLine[1].hex, isNot('#0000FF'));
+    final longLine = SoftwarePatternEngine.paceLedLine(60);
+    expect(LednetProtocol.groupPaintLeds(longLine).length, lessThan(20));
   });
 
   test('LEDnet paint, state query, and LED count parse', () {
@@ -333,6 +362,17 @@ void main() {
     );
     expect(paint.sublist(7, 10), [0x0A, 0xE1, 0x0D]);
     expect(paint[10], LednetProtocol.paintFlowingWater);
+    final still = LednetProtocol.paint(
+      leds: const [1, 2],
+      ledCount: 8,
+      r: 0,
+      g: 255,
+      b: 0,
+      brightness: 100,
+      motion: LednetProtocol.paintStill,
+      speed: 80,
+    );
+    expect(still[10], LednetProtocol.paintStill);
     expect(paint[13], 80);
     expect(paint.last, 0xC0);
 
@@ -375,6 +415,8 @@ void main() {
       powerOn: true,
       modeId: 15,
       pattern: SoftwarePattern.rainbow,
+      colorOrder: ColorOrder.grb,
+      ledCountOverride: 120,
     );
     final restored = SavedLamp.fromJson(saved.toJson());
     expect(restored, isNotNull);
@@ -383,6 +425,35 @@ void main() {
     expect(restored.color.hex, '#FF0000');
     expect(restored.modeId, 15);
     expect(restored.pattern, SoftwarePattern.rainbow);
+    expect(restored.colorOrder, ColorOrder.grb);
+    expect(restored.ledCountOverride, 120);
+
+    final legacy = SavedLamp.fromJson({
+      'id': 'old',
+      'name': 'IOTBT',
+      'link': 'bluetooth',
+      'family': 'lednet',
+      'color': [255, 0, 0],
+    });
+    expect(legacy!.colorOrder, ColorOrder.rgb);
+    expect(legacy.ledCountOverride, isNull);
+  });
+
+  test('phone rhythm ticks stay at or above the Bluetooth write gap', () {
+    final registry = LampRegistry(store: MemoryLampStore());
+    addTearDown(registry.dispose);
+    expect(
+      registry.patternIntervalMsForTest(100, SoftwarePattern.pace),
+      greaterThanOrEqualTo(50),
+    );
+    expect(
+      registry.patternIntervalMsForTest(100, SoftwarePattern.rainbow),
+      greaterThanOrEqualTo(50),
+    );
+    expect(
+      registry.patternIntervalMsForTest(100, SoftwarePattern.pace, wifi: true),
+      greaterThanOrEqualTo(20),
+    );
   });
 }
 

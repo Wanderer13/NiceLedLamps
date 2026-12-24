@@ -147,8 +147,12 @@ void main() {
     expect(find.text('Brightness 100%'), findsOneWidget);
     expect(find.text('Speed 60%'), findsOneWidget);
     expect(find.text('Color'), findsOneWidget);
-    expect(find.text('Red'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'Red'), findsOneWidget);
     expect(find.text('Purple'), findsOneWidget);
+    expect(find.text('Color order'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'Red'), findsOneWidget);
+    expect(find.text('RGB'), findsOneWidget);
+    expect(find.text('GRB'), findsOneWidget);
     registry.clearTargets();
     await tester.pump();
     expect(registry.targets, isEmpty);
@@ -206,6 +210,11 @@ void main() {
       find.text('Pace walks the chosen colors LED by LED along this garland.'),
       findsOneWidget,
     );
+    await tester.ensureVisible(find.text('Paint preview'));
+    await tester.pumpAndSettle();
+    expect(find.text('Paint preview'), findsOneWidget);
+    expect(find.text('LED count'), findsOneWidget);
+    expect(find.text('Use lamp count'), findsOneWidget);
     registry.selectLamp('lamp-b');
     await tester.pump();
     expect(find.text('Color 1'), findsOneWidget);

@@ -272,16 +272,27 @@ class SoftwarePatternEngine {
     if (palette.length == 1) {
       return List<RgbColor>.filled(size, palette.first);
     }
+    final band = max(1, size ~/ palette.length);
+    final blend = min(2, max(1, band ~/ 4));
     return [
-      for (var i = 0; i < size; i++) _paceLedColor(palette, i, size),
+      for (var i = 0; i < size; i++) _paceBandColor(palette, i, size, band, blend),
     ];
   }
 
-  static RgbColor _paceLedColor(List<RgbColor> palette, int index, int size) {
-    final pos = (index / size) * palette.length;
-    final slot = pos.floor() % palette.length;
+  static RgbColor _paceBandColor(
+    List<RgbColor> palette,
+    int index,
+    int size,
+    int band,
+    int blend,
+  ) {
+    final slot = (index ~/ band).clamp(0, palette.length - 1);
     final next = (slot + 1) % palette.length;
-    return palette[slot].lerp(palette[next], pos - pos.floor());
+    final bandEnd = min(size, (slot + 1) * band);
+    final intoBlend = index - (bandEnd - blend);
+    if (intoBlend < 0 || blend <= 0) return palette[slot];
+    final t = ((intoBlend + 1) / (blend + 1)).clamp(0.0, 1.0);
+    return palette[slot].lerp(palette[next], t);
   }
 
   static List<RgbColor> lampPicture(

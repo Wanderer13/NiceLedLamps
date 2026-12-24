@@ -25,7 +25,12 @@ class MagicHomeClient {
       model = state.model;
       nineByte = MagicHomeProtocol.usesNineByteColor(state.model);
     }
+    if (MagicHomeProtocol.isAddressable(model)) {
+      pixelCount = await readPixelCount();
+    }
   }
+
+  int? pixelCount;
 
   Future<void> disconnect() async {
     final socket = _socket;
@@ -45,6 +50,38 @@ class MagicHomeClient {
     }
     socket.add(frame);
     await socket.flush();
+  }
+
+  Future<int?> readPixelCount() async {
+    final socket = _socket;
+    if (socket == null) return null;
+    final buffer = BytesBuilder(copy: false);
+    final done = Completer<int?>();
+    late StreamSubscription<Uint8List> subscription;
+    subscription = socket.listen(
+      (data) {
+        buffer.add(data);
+        final count = MagicHomeProtocol.parsePixelCount(buffer.toBytes());
+        if (count != null && !done.isCompleted) {
+          done.complete(count);
+        }
+      },
+      onError: (_) {
+        if (!done.isCompleted) done.complete(null);
+      },
+      onDone: () {
+        if (!done.isCompleted) done.complete(null);
+      },
+    );
+    try {
+      await send(MagicHomeProtocol.requestStripSetting());
+      return await done.future.timeout(
+        const Duration(milliseconds: 900),
+        onTimeout: () => MagicHomeProtocol.parsePixelCount(buffer.toBytes()),
+      );
+    } finally {
+      await subscription.cancel();
+    }
   }
 
   Future<MagicHomeState?> readState() async {

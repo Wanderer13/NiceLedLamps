@@ -252,6 +252,65 @@ class ControlPanel extends StatelessWidget {
                 : (value) => registry.applyWhite(value.round()),
           ),
         ],
+        if (registry.paintPreview.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Text('Paint preview', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          _PaintPreview(colors: registry.paintPreview),
+        ],
+        if (registry.activeLamp != null) ...[
+          const SizedBox(height: 12),
+          Text('Color order', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          Text(
+            'Tap Red, Green, then Blue. Pick the order that matches the strip.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton(
+                onPressed: registry.targets.isEmpty
+                    ? null
+                    : () => registry.testColorChannel(const RgbColor(255, 0, 0)),
+                child: const Text('Red'),
+              ),
+              OutlinedButton(
+                onPressed: registry.targets.isEmpty
+                    ? null
+                    : () => registry.testColorChannel(const RgbColor(0, 255, 0)),
+                child: const Text('Green'),
+              ),
+              OutlinedButton(
+                onPressed: registry.targets.isEmpty
+                    ? null
+                    : () => registry.testColorChannel(const RgbColor(0, 0, 255)),
+                child: const Text('Blue'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final order in ColorOrder.values)
+                ChoiceChip(
+                  label: Text(order.label),
+                  selected: registry.colorOrder == order,
+                  onSelected: registry.targets.isEmpty
+                      ? null
+                      : (_) => registry.applyColorOrder(order),
+                ),
+            ],
+          ),
+        ],
+        if (registry.showLedCount) ...[
+          const SizedBox(height: 12),
+          _LedCountCard(registry: registry),
+        ],
         if (registry.lastError != null) ...[
           const SizedBox(height: 12),
           Text(
@@ -259,6 +318,116 @@ class ControlPanel extends StatelessWidget {
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
         ],
+      ],
+    );
+  }
+}
+
+class _PaintPreview extends StatelessWidget {
+  const _PaintPreview({required this.colors});
+
+  final List<RgbColor> colors;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: 2,
+      runSpacing: 2,
+      children: [
+        for (final color in colors)
+          Container(
+            width: colors.length > 40 ? 6 : 12,
+            height: 16,
+            color: Color.fromARGB(255, color.r, color.g, color.b),
+          ),
+      ],
+    );
+  }
+}
+
+class _LedCountCard extends StatefulWidget {
+  const _LedCountCard({required this.registry});
+
+  final LampRegistry registry;
+
+  @override
+  State<_LedCountCard> createState() => _LedCountCardState();
+}
+
+class _LedCountCardState extends State<_LedCountCard> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: '${widget.registry.ledCount}');
+  }
+
+  @override
+  void didUpdateWidget(covariant _LedCountCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = '${widget.registry.ledCount}';
+    if (_controller.text != next) {
+      _controller.text = next;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final source = switch (widget.registry.ledCountSource) {
+      'manual' => 'manual override',
+      'lamp' => 'from the lamp',
+      _ => 'fallback',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('LED count', style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 4),
+        Text(
+          'Using ${widget.registry.ledCount} LEDs ($source).',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            SizedBox(
+              width: 96,
+              child: TextField(
+                controller: _controller,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Count',
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton(
+              onPressed: widget.registry.targets.isEmpty
+                  ? null
+                  : () {
+                      final parsed = int.tryParse(_controller.text.trim());
+                      if (parsed == null) return;
+                      widget.registry.applyLedCountOverride(parsed);
+                    },
+              child: const Text('Set count'),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: widget.registry.targets.isEmpty
+                  ? null
+                  : widget.registry.useLampLedCount,
+              child: const Text('Use lamp count'),
+            ),
+          ],
+        ),
       ],
     );
   }

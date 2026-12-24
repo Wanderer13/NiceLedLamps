@@ -2,6 +2,45 @@ enum LampLink { bluetooth, wifi }
 
 enum ProtocolFamily { elk, triones, magicBlue, magicHome, mrStar, lednet, unknown }
 
+enum ColorOrder { rgb, rbg, grb, gbr, brg, bgr }
+
+extension ColorOrderLabel on ColorOrder {
+  String get label {
+    switch (this) {
+      case ColorOrder.rgb:
+        return 'RGB';
+      case ColorOrder.rbg:
+        return 'RBG';
+      case ColorOrder.grb:
+        return 'GRB';
+      case ColorOrder.gbr:
+        return 'GBR';
+      case ColorOrder.brg:
+        return 'BRG';
+      case ColorOrder.bgr:
+        return 'BGR';
+    }
+  }
+
+  /// Remap an app RGB color onto the wire order of this strip.
+  RgbColor apply(RgbColor color) {
+    switch (this) {
+      case ColorOrder.rgb:
+        return color;
+      case ColorOrder.rbg:
+        return RgbColor(color.r, color.b, color.g);
+      case ColorOrder.grb:
+        return RgbColor(color.g, color.r, color.b);
+      case ColorOrder.gbr:
+        return RgbColor(color.g, color.b, color.r);
+      case ColorOrder.brg:
+        return RgbColor(color.b, color.r, color.g);
+      case ColorOrder.bgr:
+        return RgbColor(color.b, color.g, color.r);
+    }
+  }
+}
+
 extension ProtocolFamilyLabel on ProtocolFamily {
   String get label {
     switch (this) {

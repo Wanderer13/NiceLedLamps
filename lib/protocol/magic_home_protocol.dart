@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'lamp_models.dart';
+
 class MagicHomeProtocol {
   static const int discoveryPort = 48899;
   static const int controlPort = 5577;
@@ -8,6 +10,54 @@ class MagicHomeProtocol {
   static const Set<int> nineByteModels = {0x07, 0x25, 0x27, 0x35};
 
   static bool usesNineByteColor(int model) => nineByteModels.contains(model);
+
+  static const Set<int> addressableModels = {0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xA6, 0xA7};
+
+  static bool isAddressable(int model) => addressableModels.contains(model);
+
+  static Uint8List customPattern(
+    List<RgbColor> colors, {
+    required int speed,
+    int transition = 0x3B,
+  }) {
+    final palette = colors.isEmpty
+        ? const [RgbColor(255, 160, 40)]
+        : colors.take(16).toList();
+    final payload = <int>[];
+    for (var i = 0; i < palette.length; i++) {
+      payload.addAll([
+        i == 0 ? 0x51 : 0x00,
+        palette[i].r & 0xFF,
+        palette[i].g & 0xFF,
+        palette[i].b & 0xFF,
+      ]);
+    }
+    for (var i = palette.length; i < 16; i++) {
+      payload.addAll(const [0x00, 0x01, 0x02, 0x03]);
+    }
+    payload.addAll([
+      0x00,
+      delayFromSpeed(speed),
+      transition & 0xFF,
+      0xFF,
+      0x0F,
+    ]);
+    return frame(payload);
+  }
+
+  static Uint8List requestStripSetting() =>
+      Uint8List.fromList([0x63, 0x12, 0x21, 0x36]);
+
+  static int? parsePixelCount(List<int> bytes) {
+    for (var i = 0; i + 11 < bytes.length; i++) {
+      if (bytes[i] != 0x63) continue;
+      final slice = bytes.sublist(i, i + 12);
+      if (!checksumOk(slice)) continue;
+      final count = ((slice[1] & 0xFF) << 8) | (slice[2] & 0xFF);
+      if (count > 0) return count.clamp(1, 1024);
+    }
+    return null;
+  }
 
   static Uint8List frame(List<int> payload) {
     var sum = 0;

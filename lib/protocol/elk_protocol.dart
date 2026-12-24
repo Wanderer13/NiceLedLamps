@@ -29,6 +29,19 @@ class ElkProtocol {
     ]);
   }
 
+  /// MELK units ignore the ELK brightness padding. Send both forms.
+  static Uint8List melkBrightness(int percent) {
+    return Uint8List.fromList([
+      0x7E, 0x04, 0x01, percent.clamp(0, 100), 0xFF, 0x00, 0xFF, 0x00, 0xEF,
+    ]);
+  }
+
+  static Uint8List elkBrightness(int percent) {
+    return Uint8List.fromList([
+      0x7E, 0x00, 0x01, percent.clamp(0, 100), 0xFF, 0xFF, 0x00, 0x00, 0xEF,
+    ]);
+  }
+
   static Uint8List speed(int percent) {
     return Uint8List.fromList([
       0x7E, 0x04, 0x02, percent.clamp(0, 100), 0xFF, 0xFF, 0xFF, 0x00, 0xEF,

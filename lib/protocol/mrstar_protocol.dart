@@ -44,6 +44,24 @@ class MrStarProtocol {
     return frame(0x08, [percent.clamp(1, 100)]);
   }
 
+  static Uint8List direction(bool reverse) {
+    return frame(0x07, [reverse ? 0x01 : 0x00]);
+  }
+
+  /// Firmware chase that matches a Pace palette size.
+  static int paceModeFor(int colorCount) {
+    if (colorCount >= 6) return 91;
+    if (colorCount >= 3) return 55;
+    return 0x54;
+  }
+
+  static int rgbValue(int r, int g, int b) {
+    final peak = [r, g, b].map((channel) => channel.clamp(0, 255)).reduce(
+          (left, right) => left > right ? left : right,
+        );
+    return ((peak * 100) / 255).round().clamp(0, 100);
+  }
+
   static bool isMrStarName(String? name) {
     final upper = (name ?? '').toUpperCase().replaceAll(' ', '');
     return upper.contains('GATT') && upper.contains('DEMO');
@@ -69,7 +87,7 @@ class MrStarProtocol {
     if (hue < 0) hue += 360;
     final saturation = maxChannel == 0 ? 0.0 : delta / maxChannel;
     return (
-      hue: hue.round().clamp(0, 360),
+      hue: hue.round() % 360,
       saturation: (saturation * 1000).round().clamp(0, 1000),
     );
   }

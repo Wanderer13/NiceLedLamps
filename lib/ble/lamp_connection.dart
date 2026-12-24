@@ -32,12 +32,18 @@ class ConnectedLamp {
   BluetoothCharacteristic? notifyCharacteristic;
   MagicHomeClient? wifiClient;
   int segmentCount = LednetProtocol.defaultSegments;
+  int reportedSegments = 1;
   int ledCount = LednetProtocol.defaultLedCount;
+  int queriedLedCount = LednetProtocol.defaultLedCount;
+  int? ledCountOverride;
   bool ledCountReady = false;
+  bool ledCountFromLamp = false;
+  ColorOrder colorOrder = ColorOrder.rgb;
   int? activeModeId;
   int _lednetSeq = 1;
   StreamSubscription<List<int>>? _notifySub;
   Completer<List<int>>? _stateWait;
+  List<int> _notifyBuffer = <int>[];
   List<int>? _lastState;
 
   bool powerOn = true;
@@ -52,6 +58,15 @@ class ConnectedLamp {
   bool lampPaintActive = false;
   DateTime _lastWrite = DateTime.fromMillisecondsSinceEpoch(0);
 
+  bool get ledCountIsFallback =>
+      family == ProtocolFamily.lednet && ledCountOverride == null && !ledCountFromLamp;
+
+  String get ledCountSource {
+    if (ledCountOverride != null) return 'manual';
+    if (ledCountFromLamp) return 'lamp';
+    return 'fallback';
+  }
+
   bool get supportsWhite {
     return family == ProtocolFamily.triones ||
         family == ProtocolFamily.magicBlue ||
@@ -59,15 +74,41 @@ class ConnectedLamp {
         family == ProtocolFamily.lednet;
   }
 
+  bool get isAddressableMagicHome {
+    return family == ProtocolFamily.magicHome &&
+        MagicHomeProtocol.isAddressable(wifiClient?.model ?? 0);
+  }
+
+  RgbColor wireColor(RgbColor value) => colorOrder.apply(value);
+
+  void applyLedCountOverride(int? count) {
+    ledCountOverride = count?.clamp(1, LednetProtocol.paintMaxLeds);
+    _syncLedCount();
+  }
+
+  void _syncLedCount() {
+    if (ledCountOverride != null) {
+      ledCount = ledCountOverride!;
+      return;
+    }
+    if (ledCountFromLamp) {
+      ledCount = queriedLedCount;
+      return;
+    }
+    ledCount = LednetProtocol.defaultLedCount;
+  }
+
   Future<void> setPower(bool on) async {
     powerOn = on;
     activeModeId = null;
+    lampPaintActive = false;
+    final wired = wireColor(color);
     switch (family) {
       case ProtocolFamily.elk:
         await _writeBle(ElkProtocol.power(on));
         if (on) {
-          await _writeBle(ElkProtocol.color(color.r, color.g, color.b));
-          await _writeBle(ElkProtocol.brightness(brightness));
+          await _writeBle(ElkProtocol.color(wired.r, wired.g, wired.b));
+          await _writeElkBrightness();
         }
       case ProtocolFamily.triones:
       case ProtocolFamily.magicBlue:
@@ -79,8 +120,8 @@ class ConnectedLamp {
       case ProtocolFamily.mrStar:
         await _writeBle(MrStarProtocol.power(on));
         if (on) {
-          await _writeBle(MrStarProtocol.color(color.r, color.g, color.b));
-          await _writeBle(MrStarProtocol.brightness(brightness));
+          await _writeMrStar(MrStarProtocol.color(wired.r, wired.g, wired.b));
+          await _writeMrStar(MrStarProtocol.brightness(_mrStarLevel(color)));
         }
       case ProtocolFamily.lednet:
         await _writeBle(LednetProtocol.power(on, seq: _nextLednetSeq()));
@@ -100,10 +141,13 @@ class ConnectedLamp {
       white = 0;
       powerOn = true;
       activeModeId = null;
+      lampPaintActive = false;
     }
+    final wired = wireColor(next);
     switch (family) {
       case ProtocolFamily.elk:
-        await _writeBle(ElkProtocol.color(next.r, next.g, next.b));
+        await _writeBle(ElkProtocol.color(wired.r, wired.g, wired.b));
+        await _writeElkBrightness();
       case ProtocolFamily.triones:
       case ProtocolFamily.magicBlue:
         await _writeBle(_scaledBleColor(next));
@@ -111,8 +155,8 @@ class ConnectedLamp {
         await _writeWifi(_wifiColor(next));
       case ProtocolFamily.mrStar:
         if (ensurePower) await _writeBle(MrStarProtocol.power(true));
-        await _writeBle(MrStarProtocol.color(next.r, next.g, next.b));
-        if (ensurePower) await _writeBle(MrStarProtocol.brightness(brightness));
+        await _writeMrStar(MrStarProtocol.color(wired.r, wired.g, wired.b));
+        await _writeMrStar(MrStarProtocol.brightness(_mrStarLevel(next)));
       case ProtocolFamily.lednet:
         if (ensurePower) {
           await _writeBle(LednetProtocol.power(true, seq: _nextLednetSeq()));
@@ -134,7 +178,7 @@ class ConnectedLamp {
     final count = segmentCount.clamp(1, LednetProtocol.defaultSegments);
     await _writeBle(
       LednetProtocol.segmentColors(
-        colors,
+        [for (final color in colors) wireColor(color)],
         brightness: brightness,
         segments: count,
         seq: _nextLednetSeq(),
@@ -156,39 +200,79 @@ class ConnectedLamp {
   }
 
   void _onLednetNotify(List<int> value) {
-    final payload = LednetProtocol.extractStatePayload(value);
+    _notifyBuffer.addAll(value);
+    if (_notifyBuffer.length > 256) {
+      _notifyBuffer = _notifyBuffer.sublist(_notifyBuffer.length - 256);
+    }
+    final payload = LednetProtocol.extractStatePayload(_notifyBuffer) ??
+        LednetProtocol.extractStatePayload(value);
     if (payload == null) return;
+    if (LednetProtocol.parseLedCount(payload) == null && payload.length < 24) {
+      return;
+    }
     _lastState = payload;
+    _notifyBuffer = <int>[];
     final pending = _stateWait;
     if (pending != null && !pending.isCompleted) {
       pending.complete(payload);
     }
   }
 
-  Future<int> queryLedCount() async {
+  Future<int> queryLedCount({int attempts = 2}) async {
     if (family != ProtocolFamily.lednet) return ledCount;
+    await listenLednetNotify();
+    for (var attempt = 0; attempt < attempts; attempt++) {
+      final waiter = Completer<List<int>>();
+      _stateWait = waiter;
+      try {
+        await _writeBle(LednetProtocol.stateQuery(seq: _nextLednetSeq()));
+        final payload = await waiter.future.timeout(const Duration(seconds: 3));
+        _applyState(payload);
+        if (ledCountFromLamp) break;
+      } catch (_) {
+        final cached = _lastState;
+        if (cached != null) _applyState(cached);
+        if (ledCountFromLamp) break;
+      } finally {
+        if (identical(_stateWait, waiter)) _stateWait = null;
+      }
+    }
+    _syncLedCount();
+    return ledCount;
+  }
+
+  void _applyState(List<int> payload) {
+    final parsed = LednetProtocol.parseLedCount(payload);
+    final segments = LednetProtocol.parseSegmentCount(payload);
+    if (segments != null) {
+      reportedSegments = segments;
+      segmentCount = segments.clamp(1, LednetProtocol.defaultSegments);
+    }
+    if (parsed != null) {
+      queriedLedCount = parsed;
+      ledCountFromLamp = true;
+      ledCountReady = true;
+    }
+    _syncLedCount();
+  }
+
+  Future<bool?> queryPaintMode() async {
+    if (family != ProtocolFamily.lednet) return null;
     await listenLednetNotify();
     final waiter = Completer<List<int>>();
     _stateWait = waiter;
     try {
       await _writeBle(LednetProtocol.stateQuery(seq: _nextLednetSeq()));
-      final payload = await waiter.future.timeout(const Duration(seconds: 3));
-      final parsed = LednetProtocol.parseLedCount(payload);
-      if (parsed != null) {
-        ledCount = parsed;
-        ledCountReady = true;
-      }
+      final payload = await waiter.future.timeout(const Duration(seconds: 2));
+      _applyState(payload);
+      return LednetProtocol.isPaintMode(payload);
     } catch (_) {
       final cached = _lastState;
-      final parsed = cached == null ? null : LednetProtocol.parseLedCount(cached);
-      if (parsed != null) {
-        ledCount = parsed;
-        ledCountReady = true;
-      }
+      if (cached == null) return null;
+      return LednetProtocol.isPaintMode(cached);
     } finally {
       if (identical(_stateWait, waiter)) _stateWait = null;
     }
-    return ledCount;
   }
 
   Future<void> paintLedPicture(
@@ -203,15 +287,18 @@ class ConnectedLamp {
     }
     powerOn = true;
     activeModeId = null;
-    if (!ledCountReady) {
+    if (!ledCountReady && ledCountOverride == null) {
       await queryLedCount();
     }
+    _syncLedCount();
     final picture = colors.isEmpty
         ? List<RgbColor>.filled(ledCount, color)
         : [
             for (var i = 0; i < ledCount; i++) colors[i % colors.length],
           ];
-    final groups = LednetProtocol.groupPaintLeds(picture);
+    final groups = LednetProtocol.groupPaintLeds([
+      for (final color in picture) wireColor(color),
+    ]);
     final motionSpeed = lampMotionSpeed(speed);
     for (final group in groups) {
       await _writeBle(
@@ -222,29 +309,101 @@ class ConnectedLamp {
           g: group.color.g,
           b: group.color.b,
           brightness: brightness,
+          motion: LednetProtocol.paintStill,
+          speed: motionSpeed,
+          seq: _nextLednetSeq(),
+        ),
+      );
+    }
+    if (motion != LednetProtocol.paintStill && groups.isNotEmpty) {
+      final lead = groups.reduce(
+        (left, right) => left.leds.length >= right.leds.length ? left : right,
+      );
+      await _writeBle(
+        LednetProtocol.paint(
+          leds: lead.leds,
+          ledCount: ledCount,
+          r: lead.color.r,
+          g: lead.color.g,
+          b: lead.color.b,
+          brightness: brightness,
           motion: motion,
           speed: motionSpeed,
           seq: _nextLednetSeq(),
         ),
       );
     }
+    if (reportedSegments > 1) {
+      final stuck = await queryPaintMode();
+      if (stuck == false) {
+        await setSegmentColors(_segmentFallback(picture));
+        lampPaintActive = false;
+        return;
+      }
+    }
     lampPaintActive = motion != LednetProtocol.paintStill;
   }
 
+  List<RgbColor> _segmentFallback(List<RgbColor> picture) {
+    final count = segmentCount.clamp(1, LednetProtocol.defaultSegments);
+    if (picture.isEmpty) {
+      return List<RgbColor>.filled(count, color);
+    }
+    return [
+      for (var i = 0; i < count; i++)
+        picture[((i * picture.length) / count).floor().clamp(0, picture.length - 1)],
+    ];
+  }
+
   Future<void> stopLedPaint() async {
-    if (family != ProtocolFamily.lednet) return;
+    if (family != ProtocolFamily.lednet) {
+      lampPaintActive = false;
+      return;
+    }
     await paintLedPicture(
       List<RgbColor>.filled(ledCount, color),
       motion: LednetProtocol.paintStill,
       speed: speed,
     );
+    lampPaintActive = false;
+  }
+
+  Future<void> setCustomPattern(
+    List<RgbColor> colors, {
+    int transition = 0x3B,
+  }) async {
+    if (family != ProtocolFamily.magicHome) return;
+    powerOn = true;
+    activeModeId = null;
+    final wired = [
+      for (final color in colors) wireColor(color).scaled(brightness),
+    ];
+    await _writeWifi(
+      MagicHomeProtocol.customPattern(
+        wired,
+        speed: speed,
+        transition: transition,
+      ),
+    );
+    lampPaintActive = true;
+  }
+
+  Future<void> startMrStarChase(int colorCount) async {
+    if (family != ProtocolFamily.mrStar) return;
+    powerOn = true;
+    activeModeId = null;
+    await _writeBle(MrStarProtocol.power(true));
+    await _writeMrStar(MrStarProtocol.speed(speed.clamp(1, 100)));
+    await _writeMrStar(MrStarProtocol.brightness(brightness));
+    await _writeMrStar(MrStarProtocol.mode(MrStarProtocol.paceModeFor(colorCount)));
+    lampPaintActive = true;
   }
 
   Future<void> setBrightness(int percent) async {
     brightness = percent.clamp(0, 100);
     switch (family) {
       case ProtocolFamily.elk:
-        await _writeBle(ElkProtocol.brightness(brightness));
+        await _writeElkBrightness();
       case ProtocolFamily.triones:
       case ProtocolFamily.magicBlue:
         if (white > 0) {
@@ -261,7 +420,11 @@ class ConnectedLamp {
           await _writeWifi(_wifiColor());
         }
       case ProtocolFamily.mrStar:
-        await _writeBle(MrStarProtocol.brightness(brightness));
+        await _writeMrStar(
+          MrStarProtocol.brightness(
+            lampPaintActive ? brightness : _mrStarLevel(color),
+          ),
+        );
       case ProtocolFamily.lednet:
         if (activeModeId != null) {
           await _writeBle(
@@ -286,6 +449,7 @@ class ConnectedLamp {
     white = level.clamp(0, 255);
     powerOn = true;
     activeModeId = null;
+    lampPaintActive = false;
     switch (family) {
       case ProtocolFamily.triones:
       case ProtocolFamily.magicBlue:
@@ -316,6 +480,7 @@ class ConnectedLamp {
   Future<void> setMode(int modeId) async {
     powerOn = true;
     activeModeId = modeId;
+    lampPaintActive = false;
     switch (family) {
       case ProtocolFamily.elk:
         await _writeBle(ElkProtocol.speed(speed));
@@ -327,8 +492,8 @@ class ConnectedLamp {
         await _writeWifi(MagicHomeProtocol.mode(modeId, speed));
       case ProtocolFamily.mrStar:
         await _writeBle(MrStarProtocol.power(true));
-        await _writeBle(MrStarProtocol.speed(speed));
-        await _writeBle(MrStarProtocol.mode(modeId));
+        await _writeMrStar(MrStarProtocol.speed(speed));
+        await _writeMrStar(MrStarProtocol.mode(modeId));
       case ProtocolFamily.lednet:
         await _writeBle(LednetProtocol.power(true, seq: _nextLednetSeq()));
         await _writeBle(
@@ -349,7 +514,7 @@ class ConnectedLamp {
     if (family == ProtocolFamily.elk) {
       await _writeBle(ElkProtocol.speed(speed));
     } else if (family == ProtocolFamily.mrStar) {
-      await _writeBle(MrStarProtocol.speed(speed));
+      await _writeMrStar(MrStarProtocol.speed(speed.clamp(1, 100)));
     } else if (family == ProtocolFamily.lednet && activeModeId != null) {
       await _writeBle(
         LednetProtocol.scene(
@@ -388,13 +553,24 @@ class ConnectedLamp {
     await wifiClient?.disconnect();
   }
 
+  Future<void> _writeElkBrightness() async {
+    await _writeBle(ElkProtocol.melkBrightness(brightness));
+    await _writeBle(ElkProtocol.elkBrightness(brightness));
+  }
+
+  int _mrStarLevel(RgbColor next) {
+    final value = MrStarProtocol.rgbValue(next.r, next.g, next.b);
+    return ((brightness * value) / 100).round().clamp(0, 100);
+  }
+
   Uint8List _scaledBleColor([RgbColor? value]) {
-    final scaled = (value ?? color).scaled(brightness);
+    final ordered = wireColor(value ?? color);
+    final scaled = ordered.scaled(brightness);
     return ZenggeBleProtocol.color(scaled.r, scaled.g, scaled.b);
   }
 
   Uint8List _lednetColor([RgbColor? value]) {
-    final next = value ?? color;
+    final next = wireColor(value ?? color);
     return LednetProtocol.color(
       next.r,
       next.g,
@@ -413,7 +589,7 @@ class ConnectedLamp {
   }
 
   Uint8List _wifiColor([RgbColor? value]) {
-    final scaled = (value ?? color).scaled(brightness);
+    final scaled = wireColor(value ?? color).scaled(brightness);
     return MagicHomeProtocol.color(
       r: scaled.r,
       g: scaled.g,
@@ -456,38 +632,54 @@ class ConnectedLamp {
     }
   }
 
+  Future<void> _writeMrStar(Uint8List frame) async {
+    await _writeBle(frame);
+    await Future<void>.delayed(const Duration(milliseconds: 40));
+    await _writeBle(frame);
+  }
+
   Future<void> _writeBle(Uint8List frame) async {
     final characteristic = writeCharacteristic;
     if (characteristic == null) throw StateError('Lamp is not connected');
     final payload = family == ProtocolFamily.elk
         ? ElkProtocol.prepareWrite(frame, name)
         : frame;
-    await _pace();
+    Object? lastError;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        await _pace();
+        await _writeBleOnce(characteristic, payload, retry: attempt > 0);
+        return;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    throw lastError ?? StateError('Lamp write failed');
+  }
+
+  Future<void> _writeBleOnce(
+    BluetoothCharacteristic characteristic,
+    Uint8List payload, {
+    required bool retry,
+  }) async {
     final mtu = bleDevice?.mtuNow ?? 23;
     final longWrite = family == ProtocolFamily.lednet &&
-        LednetProtocol.needsLongWrite(mtu, payload.length);
-    // LEDnet accepts both write modes. A response makes failed commands visible.
+        (retry || LednetProtocol.needsLongWrite(mtu, payload.length));
     try {
       await characteristic.write(
         payload,
         withoutResponse: false,
-        allowLongWrite: longWrite,
+        allowLongWrite: longWrite || family == ProtocolFamily.lednet,
       );
     } catch (_) {
       if (family == ProtocolFamily.lednet) {
         await ensureLednetMtu();
-        final retryMtu = bleDevice?.mtuNow ?? 23;
-        final retryLong = LednetProtocol.needsLongWrite(retryMtu, payload.length);
-        try {
-          await characteristic.write(
-            payload,
-            withoutResponse: false,
-            allowLongWrite: retryLong,
-          );
-          return;
-        } catch (_) {
-          // Fall through to the opposite write type.
-        }
+        await characteristic.write(
+          payload,
+          withoutResponse: false,
+          allowLongWrite: true,
+        );
+        return;
       }
       await characteristic.write(
         payload,
@@ -498,7 +690,9 @@ class ConnectedLamp {
 
   Future<void> _pace() async {
     final elapsed = DateTime.now().difference(_lastWrite);
-    const minGap = Duration(milliseconds: 50);
+    final minGap = link == LampLink.wifi
+        ? const Duration(milliseconds: 20)
+        : const Duration(milliseconds: 50);
     if (elapsed < minGap) {
       await Future<void>.delayed(minGap - elapsed);
     }
@@ -568,8 +762,8 @@ class BleLampConnector {
     if (family == ProtocolFamily.lednet) {
       lamp.notifyCharacteristic = _findCharacteristic(services, LednetProtocol.notifyUuid);
       await lamp.listenLednetNotify();
-      await lamp.queryLedCount();
       await lamp.ensureLednetMtu();
+      await lamp.queryLedCount();
     }
 
     return lamp;

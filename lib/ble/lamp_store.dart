@@ -20,6 +20,8 @@ class SavedLamp {
     this.modeId,
     this.pattern,
     this.paceColors = SoftwarePatternEngine.defaultPaceColors,
+    this.colorOrder = ColorOrder.rgb,
+    this.ledCountOverride,
   });
 
   final String id;
@@ -35,6 +37,8 @@ class SavedLamp {
   final int? modeId;
   final SoftwarePattern? pattern;
   final List<RgbColor> paceColors;
+  final ColorOrder colorOrder;
+  final int? ledCountOverride;
 
   Map<String, Object?> toJson() {
     return {
@@ -53,6 +57,8 @@ class SavedLamp {
       'paceColors': [
         for (final color in paceColors) [color.r, color.g, color.b],
       ],
+      'colorOrder': colorOrder.name,
+      'ledCountOverride': ledCountOverride,
     };
   }
 
@@ -82,6 +88,10 @@ class SavedLamp {
       modeId: (json['modeId'] as num?)?.toInt(),
       pattern: _enumByName(SoftwarePattern.values, json['pattern'] as String?),
       paceColors: _paceColors(json['paceColors']),
+      colorOrder:
+          _enumByName(ColorOrder.values, json['colorOrder'] as String?) ??
+          ColorOrder.rgb,
+      ledCountOverride: (json['ledCountOverride'] as num?)?.toInt(),
     );
   }
 }

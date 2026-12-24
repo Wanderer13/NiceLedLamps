@@ -21,7 +21,7 @@ This order matters because the name `LEDBLE` appears in more than one family, an
 | Power on | `7E 04 04 01 00 01 FF 00 EF` |
 | Power off | `7E 04 04 00 00 00 FF 00 EF` |
 | Color | `7E 07 05 03 R G B 10 EF` |
-| Brightness 0–100 | `7E 04 01 level FF FF FF 00 EF` |
+| Brightness 0–100 | `7E 04 01 level FF FF FF 00 EF`, plus MELK `7E 04 01 level FF 00 FF 00 EF` and ELK `7E 00 01 level FF FF 00 00 EF` |
 | Speed 0–100 | `7E 04 02 speed FF FF FF 00 EF` |
 | Mode | `7E 05 03 mode 03 FF FF 00 EF` |
 
@@ -73,7 +73,7 @@ Garlands that ship with the MR Star app, including article `LD-20`, usually adve
 | Power on | `BC 01 01 01 55` |
 | Power off | `BC 01 01 00 55` |
 | Color | `BC 04 06 H H S S 00 00 55`, hue 0–360 and saturation 0–1000 |
-| Brightness | `BC 05 06 level level 00 00 00 00 55`, level 0–1000 |
+| Brightness | `BC 05 06 level level 00 00 00 00 55`, level 0–1000. Pattern colors send brightness × RGB value, and each MR Star frame is repeated once. |
 | Mode | `BC 06 02 id id 55` |
 | Speed | `BC 08 01 speed 55` |
 
@@ -117,6 +117,8 @@ The cloud is not used.
 | RGBWW color | `31 R G B W W2 F0 0F` |
 | White | `31 00 00 00 W 0F 0F` |
 | Mode | `61 pattern delay 0F` |
+| Custom pattern | `51 R G B` then `00 R G B` for more colors, padded with `00 01 02 03`, then delay, transition, `FF 0F` |
+| Addressable pixels | models `0xA1`–`0xA7`; strip setting query `63 12 21 36` |
 | State | `81 8A 8B 96` |
 
 The color-command length comes from the model byte in the state reply. Models `0x07`, `0x25`, `0x27`, and `0x35` use a 9-byte frame. Other and unknown models use an 8-byte frame.
@@ -125,10 +127,10 @@ The controller accepts one TCP connection. Modes match Zengge: `0x25`–`0x38`.
 
 ## Phone rhythms
 
-Rainbow, breath, strobe, candle, fade, wave, sparkle, rush, disco, twinkle, comet, neon, pace, tree, snow, and holly are phone modes. On lamps that only take one color, the phone sends that color on a timer set by Speed. On LEDnet / IOTBT, Pace, Tree, Snow, and Holly paint each LED with `E1 0D` and then start a lamp motion, so the effect keeps running after the phone sleeps or the app is closed. Speed now shortens those phone timers and sends a faster lamp motion value, 1.5 times the slider, capped at 100.
+Rainbow, breath, strobe, candle, fade, wave, sparkle, rush, disco, twinkle, comet, neon, pace, tree, snow, and holly run on every supported family. On lamps that only take one color, the phone sends that color on a timer set by Speed, never faster than the 50 ms Bluetooth write gap. Each lamp has its own write queue. If a tick is skipped, the latest color is sent on the next free slot. On LEDnet / IOTBT, Pace, Tree, Snow, and Holly paint each LED with `E1 0D` while motion is still, then send one motion command, so the effect keeps running after the phone sleeps or the app is closed. Speed now shortens those phone timers and sends a faster lamp motion value, 1.5 times the slider, capped at 100.
 
-Breath, strobe, sparkle, twinkle, and pace use the selected colors. Rainbow, candle, fade, wave, rush, disco, comet, neon, tree, snow, and holly choose their own colors. Purple is sent as RGB `(180, 0, 255)`.
+Color writes use the lamp’s color order (`RGB` by default, or `GRB`, `BGR`, and the other four). Apply that remap before HSV packing on LEDnet and MR Star. Breath, strobe, sparkle, twinkle, and pace use the selected colors. Rainbow, candle, fade, wave, rush, disco, comet, neon, tree, snow, and holly choose their own colors. Purple is sent as RGB `(180, 0, 255)`.
 
-Pace walks the chosen color list. The default chase is green, yellow, orange, red, purple, and blue. The list can hold 2 to 12 colors. On LEDnet the app reads the LED count from the `EA 81` state reply, paints one blended color per LED, and starts flowing-water motion. Several connected single-color lamps form one line, each lamp taking the next palette color. One single-color lamp cycles the chosen colors on the whole strip, because those protocols set one color for the lamp.
+Pace walks the chosen color list. The default chase is green, yellow, orange, red, purple, and blue. The list can hold 2 to 12 colors. On LEDnet the app reads the LED count from the `EA 81` state reply, retries that query, and allows a manual override. Pace paints bands of the chosen colors, with a short blend at the joins, then starts flowing-water motion. If the lamp reports more than one segment and paint does not stick, the app falls back to the 20-segment `E1 03` line. Several connected single-color lamps form one line, each lamp taking the next palette color. One single-color lamp cycles the chosen colors on the whole strip, because those protocols set one color for the lamp. MR Star starts a firmware flowing chase. Magic Home stores the Pace colors as a custom pattern. Addressable Magic Home models store a moving palette on the controller.
 
-Tree paints a green LED picture with red, gold, and warm-white ornaments and uses twinkle flicker. Snow paints dim white with brighter white and ice-blue LEDs and uses twinkle breathe. Holly paints repeating red and green LED bands and uses flowing water.
+Tree paints a green LED picture with red, gold, and warm-white ornaments and uses twinkle flicker. Snow paints dim white with brighter white and ice-blue LEDs and uses twinkle breathe. Holly paints repeating red and green LED bands and uses flowing water. One-color lamps keep those looks as whole-strip phone rhythms.

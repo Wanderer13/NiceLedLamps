@@ -149,9 +149,22 @@ class LednetProtocol {
     if (data.length < 19 || data[0] != 0xEA || data[1] != 0x81) return null;
     final perSegment = ((data[17] & 0xFF) << 8) | (data[18] & 0xFF);
     if (perSegment <= 0) return null;
-    final segments = data.length > 23 ? (data[23] & 0xFF) : 1;
-    final total = perSegment * (segments <= 0 ? 1 : segments);
+    final segments = parseSegmentCount(data) ?? 1;
+    final total = perSegment * segments;
     return total.clamp(1, paintMaxLeds);
+  }
+
+  static int? parseSegmentCount(List<int> data) {
+    if (data.length < 24 || data[0] != 0xEA || data[1] != 0x81) return null;
+    final segments = data[23] & 0xFF;
+    return segments <= 0 ? 1 : segments;
+  }
+
+  static bool isPaintMode(List<int> data) {
+    return data.length > 7 &&
+        data[0] == 0xEA &&
+        data[1] == 0x81 &&
+        (data[7] & 0xFF) == 0x66;
   }
 
   static Uint8List paint({
@@ -305,7 +318,7 @@ class LednetProtocol {
     if (hue < 0) hue += 360;
     final saturation = maxChannel == 0 ? 0.0 : delta / maxChannel;
     return (
-      hue: hue.round().clamp(0, 360),
+      hue: hue.round() % 360,
       saturation: (saturation * 100).round().clamp(0, 100),
       value: (maxChannel * 100).round().clamp(0, 100),
     );
