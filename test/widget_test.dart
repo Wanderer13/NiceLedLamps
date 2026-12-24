@@ -183,7 +183,7 @@ void main() {
         name: 'LEDnet-C',
         link: LampLink.bluetooth,
         family: ProtocolFamily.lednet,
-      ),
+      )..applyLedCountOverride(8),
     );
     registry.selectLamp('lamp-b');
     await tester.pump();
@@ -191,11 +191,13 @@ void main() {
     expect(registry.color.hex, isNot('#FF0000'));
     expect(registry.connected, hasLength(3));
 
-    registry.startPattern(SoftwarePattern.rainbow);
+    expect(find.text('White 0'), findsOneWidget);
+
+    await registry.startPattern(SoftwarePattern.rainbow);
     await tester.pump();
     expect(find.text('Color'), findsNothing);
 
-    registry.startPattern(SoftwarePattern.pace);
+    await registry.startPattern(SoftwarePattern.pace);
     await tester.pump();
     expect(find.text('Pace colors'), findsOneWidget);
     expect(
@@ -204,7 +206,7 @@ void main() {
     );
     registry.selectLamp('lamp-c');
     await tester.pump();
-    registry.startPattern(SoftwarePattern.pace);
+    await registry.startPattern(SoftwarePattern.pace);
     await tester.pump();
     expect(
       find.text('Pace walks the chosen colors LED by LED along this garland.'),

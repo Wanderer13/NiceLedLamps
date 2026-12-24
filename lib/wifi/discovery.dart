@@ -13,7 +13,7 @@ class WifiLampDiscovery {
     int probes = 4,
   }) async {
     await MulticastLock.acquire();
-    await _bindWifi();
+    final bound = await _bindWifi();
     RawDatagramSocket? socket;
     final found = <String, MagicHomeDevice>{};
     try {
@@ -47,7 +47,7 @@ class WifiLampDiscovery {
       // No Wi-Fi route: return whatever was already collected.
     } finally {
       socket?.close();
-      await _unbindWifi();
+      if (bound) await _unbindWifi();
       await MulticastLock.release();
     }
     final devices = found.values.toList()
@@ -109,14 +109,17 @@ class WifiLampDiscovery {
     return targets.map(InternetAddress.new).toList();
   }
 
-  Future<void> _bindWifi() async {
+  Future<bool> _bindWifi() async {
     try {
-      await const MethodChannel('niceledlamps/wifi').invokeMethod<bool>('bindWifi');
+      return await const MethodChannel('niceledlamps/wifi')
+              .invokeMethod<bool>('bindWifi') ??
+          false;
     } on MissingPluginException {
       // Tests have no Android Wi-Fi channel.
     } on PlatformException {
       // Discovery continues on the default network.
     }
+    return false;
   }
 
   Future<void> _unbindWifi() async {

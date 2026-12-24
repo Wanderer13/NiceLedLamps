@@ -83,7 +83,7 @@ class RouterDeviceScanner {
       );
     }
 
-    await _bindWifi();
+    final bound = await _bindWifi();
     try {
       for (final entry in await _sweepLan(info)) {
         if (_sameSubnet(entry.ip, info.phoneIp, info.prefixLength)) remember(entry);
@@ -113,18 +113,19 @@ class RouterDeviceScanner {
       });
       return RouterScanResult(info: info, clients: clients);
     } finally {
-      await _unbindWifi();
+      if (bound) await _unbindWifi();
     }
   }
 
-  Future<void> _bindWifi() async {
+  Future<bool> _bindWifi() async {
     try {
-      await _channel.invokeMethod<bool>('bindWifi');
+      return await _channel.invokeMethod<bool>('bindWifi') ?? false;
     } on PlatformException {
       // Probes then use the default network.
     } on MissingPluginException {
       // Tests have no Android Wi-Fi channel.
     }
+    return false;
   }
 
   Future<void> _unbindWifi() async {
@@ -157,7 +158,16 @@ class RouterDeviceScanner {
               role: 'device',
             ),
       ].where((client) => client.ip.isNotEmpty).toList();
-      if (swept.isNotEmpty) return swept;
+      final extras = swept.where(
+        (client) => client.ip != info.phoneIp && client.ip != info.gateway,
+      );
+      if (extras.isNotEmpty) return swept;
+      final fallback = await _fallbackSweep(info);
+      final merged = <String, RouterClient>{};
+      for (final client in [...swept, ...fallback, ...await _readArp()]) {
+        merged[client.ip] = client;
+      }
+      return merged.values.toList();
     } on PlatformException {
       // Fall back to the neighbor table without a fresh sweep.
     } on MissingPluginException {
@@ -171,17 +181,35 @@ class RouterDeviceScanner {
   Future<List<RouterClient>> _fallbackSweep(RouterNetworkInfo info) async {
     final hosts = _hostsFor(info);
     const batchSize = 32;
-    for (var i = 0; i < hosts.length; i += batchSize) {
-      final batch = hosts.skip(i).take(batchSize);
-      await Future.wait(batch.map(_touchHost));
+    final probed = <String>{};
+    Future<void> probe(List<String> targets) async {
+      for (var i = 0; i < targets.length; i += batchSize) {
+        final batch = targets.skip(i).take(batchSize);
+        final hits = await Future.wait(batch.map((ip) async {
+          return (await _touchHost(ip)) ? ip : null;
+        }));
+        probed.addAll(hits.whereType<String>());
+      }
     }
+
+    await probe(hosts);
     await Future<void>.delayed(const Duration(milliseconds: 900));
     final first = await _readArp();
+    final missing = hosts.where((ip) => !probed.contains(ip)).toList();
+    if (missing.isNotEmpty) {
+      await probe(missing);
+    }
     await Future<void>.delayed(const Duration(milliseconds: 900));
     final second = await _readArp();
     final merged = <String, RouterClient>{};
     for (final client in [...first, ...second]) {
       merged[client.ip] = client;
+    }
+    for (final ip in probed) {
+      merged.putIfAbsent(
+        ip,
+        () => RouterClient(ip: ip, mac: '', name: '', role: 'device'),
+      );
     }
     return merged.values.toList();
   }
@@ -192,7 +220,7 @@ class RouterDeviceScanner {
       final parts = info.phoneIp.split('.');
       if (parts.length != 4) return const [];
     }
-    final bits = info.prefixLength.clamp(16, 30);
+    final bits = _scanPrefix(info.prefixLength);
     final mask = bits == 0 ? 0 : (0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF;
     final network = phone & mask;
     final broadcast = network | (~mask & 0xFFFFFFFF);
@@ -221,14 +249,15 @@ class RouterDeviceScanner {
     ].join('.');
   }
 
-  Future<void> _touchHost(String ip) async {
-    await _tcpOpen(ip, 445) ||
+  Future<bool> _touchHost(String ip) async {
+    return await _tcpOpen(ip, 445) ||
         await _tcpOpen(ip, 139) ||
         await _tcpOpen(ip, 135) ||
         await _tcpOpen(ip, 3389) ||
         await _tcpOpen(ip, 22) ||
         await _tcpOpen(ip, 80) ||
         await _tcpOpen(ip, 443) ||
+        await _tcpOpen(ip, 5355) ||
         await _ping(ip);
   }
 
@@ -236,6 +265,16 @@ class RouterDeviceScanner {
     if (!Platform.isAndroid) return;
     await AppPermissions.ensureStartup();
     await AppPermissions.wifi();
+    try {
+      final granted = await _channel.invokeMethod<bool>('requestLocalNetwork');
+      if (granted == false) {
+        throw StateError('Local network access is needed to list Wi-Fi devices');
+      }
+    } on PlatformException {
+      // Older phones do not expose this permission.
+    } on MissingPluginException {
+      // Tests have no Android Wi-Fi channel.
+    }
   }
 
   Future<RouterNetworkInfo> _readNetworkInfo() async {
@@ -250,7 +289,7 @@ class RouterDeviceScanner {
                 : 'Current Wi-Fi network',
             phoneIp: phoneIp,
             gateway: _cleanGateway(raw['gateway'] as String?),
-            prefixLength: (raw['prefix'] as int?) ?? 24,
+            prefixLength: _scanPrefix((raw['prefix'] as int?) ?? 24),
           );
         }
       }
@@ -311,7 +350,7 @@ class RouterDeviceScanner {
     final left = _ipValue(ip);
     final right = _ipValue(phoneIp);
     if (left == 0 && ip != '0.0.0.0') return false;
-    final bits = prefixLength.clamp(0, 32);
+    final bits = _scanPrefix(prefixLength);
     if (bits == 0) return true;
     final mask = bits == 32 ? 0xFFFFFFFF : ((0xFFFFFFFF << (32 - bits)) & 0xFFFFFFFF);
     return (left & mask) == (right & mask);
@@ -371,13 +410,21 @@ class RouterDeviceScanner {
       final socket = await Socket.connect(
         ip,
         port,
-        timeout: const Duration(milliseconds: 180),
+        timeout: const Duration(milliseconds: 220),
       );
       socket.destroy();
       return true;
+    } on SocketException catch (error) {
+      final message = error.message.toLowerCase();
+      return message.contains('refused') || message.contains('econnrefused');
     } catch (_) {
       return false;
     }
+  }
+
+  int _scanPrefix(int prefixLength) {
+    if (prefixLength < 16 || prefixLength > 30) return 24;
+    return prefixLength;
   }
 
   Future<String?> _lookupName(String ip) async {

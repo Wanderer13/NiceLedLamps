@@ -51,11 +51,28 @@ class _DevicesPageState extends State<DevicesPage> {
       _lanError = null;
     });
     try {
-      final result = await _scanner.scan();
+      var result = await _scanner.scan();
+      if (result.info.phoneIp.isEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 1200));
+        result = await _scanner.scan();
+      }
       if (!mounted) return;
       setState(() => _lan = result);
     } catch (error) {
       if (!mounted) return;
+      if ('$error'.contains('not connected to Wi-Fi')) {
+        try {
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          final result = await _scanner.scan();
+          if (!mounted) return;
+          setState(() => _lan = result);
+          return;
+        } catch (retryError) {
+          if (!mounted) return;
+          setState(() => _lanError = '$retryError');
+          return;
+        }
+      }
       setState(() => _lanError = '$error');
     } finally {
       if (mounted) setState(() => _scanningLan = false);

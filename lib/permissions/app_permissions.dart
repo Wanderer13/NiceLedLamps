@@ -88,7 +88,7 @@ class AppPermissions {
   static Future<void> _requestLocalNetwork() async {
     if (kIsWeb || !Platform.isAndroid) return;
     try {
-      await _channel.invokeMethod<void>('requestLocalNetwork');
+      await _channel.invokeMethod<bool>('requestLocalNetwork');
     } on MissingPluginException {
       // Widget tests have no Android permission channel.
     } on PlatformException {

@@ -17,12 +17,17 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
+import java.net.ConnectException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.MulticastSocket
 import java.net.NetworkInterface
+import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -367,8 +372,8 @@ class MainActivity : FlutterActivity() {
         val wifiNetwork = findWifiNetwork(connectivity) ?: return false
         synchronized(this) {
             val bound = connectivity.bindProcessToNetwork(wifiNetwork)
-            Log.i("LedLan", "process wifi bind=$bound network=$wifiNetwork")
             if (bound) wifiBindCount++
+            Log.i("LedLan", "process wifi bind=$bound count=$wifiBindCount network=$wifiNetwork")
             return bound
         }
     }
@@ -377,6 +382,7 @@ class MainActivity : FlutterActivity() {
         val connectivity = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         synchronized(this) {
             if (wifiBindCount > 0) wifiBindCount--
+            Log.i("LedLan", "process wifi unbind count=$wifiBindCount")
             if (wifiBindCount == 0) {
                 connectivity.bindProcessToNetwork(null)
             }
@@ -389,25 +395,28 @@ class MainActivity : FlutterActivity() {
         prefixLength: Int,
     ): List<Map<String, String>> {
         val bound = bindWifiNetwork()
+        acquireMulticastLock()
         Log.i("LedLan", "wifi bind=$bound prefix=$prefixLength phone=$phoneIp")
         val found = ConcurrentHashMap<String, MutableMap<String, String>>()
+        val scanPrefix = scanPrefixLength(prefixLength)
         try {
-            val hosts = lanHosts(phoneIp, prefix, prefixLength)
-            val pool = Executors.newFixedThreadPool(32)
-            val jobs = hosts.map { ip ->
-                pool.submit { touchHost(ip) }
+            val hosts = lanHosts(phoneIp, prefix, scanPrefix)
+            probeHosts(hosts, found)
+            Thread.sleep(400)
+            rememberNeighbors(phoneIp, prefix, scanPrefix, found)
+            val missing = hosts.filter { found[it] == null }
+            if (missing.isNotEmpty()) {
+                probeHosts(missing, found)
+                Thread.sleep(400)
+                rememberNeighbors(phoneIp, prefix, scanPrefix, found)
             }
-            jobs.forEach { job ->
-                runCatching { job.get(8, TimeUnit.SECONDS) }
-            }
-            pool.shutdownNow()
-            Thread.sleep(900)
-            rememberNeighbors(phoneIp, prefix, prefixLength, found)
-            Thread.sleep(900)
-            rememberNeighbors(phoneIp, prefix, prefixLength, found)
+            discoverNamedHosts(phoneIp, found)
+            rememberNeighbors(phoneIp, prefix, scanPrefix, found)
             val names = Executors.newFixedThreadPool(16)
             val nameJobs = found.keys.map { ip ->
                 names.submit {
+                    val previous = found[ip]?.get("name").orEmpty()
+                    if (previous.isNotBlank()) return@submit
                     val name = queryNetbiosName(ip)
                     if (name.isNotBlank()) {
                         found[ip]?.set("name", name)
@@ -418,16 +427,40 @@ class MainActivity : FlutterActivity() {
             names.shutdownNow()
         } catch (error: Exception) {
             Log.w("LedLan", "sweep failed: ${error.message}")
-            rememberNeighbors(phoneIp, prefix, prefixLength, found)
+            rememberNeighbors(phoneIp, prefix, scanPrefix, found)
         } finally {
-            unbindWifiNetwork()
+            if (bound) unbindWifiNetwork()
         }
         Log.i("LedLan", "found=${found.size} ${found.keys}")
         return found.values.toList()
     }
 
+    private fun probeHosts(
+        hosts: List<String>,
+        found: ConcurrentHashMap<String, MutableMap<String, String>>,
+    ) {
+        if (hosts.isEmpty()) return
+        val pool = Executors.newFixedThreadPool(32)
+        val jobs = hosts.map { ip ->
+            pool.submit {
+                val name = touchHost(ip)
+                if (name != null) {
+                    rememberHost(found, ip, name)
+                }
+            }
+        }
+        jobs.forEach { job ->
+            runCatching { job.get(12, TimeUnit.SECONDS) }
+        }
+        pool.shutdownNow()
+    }
+
+    private fun scanPrefixLength(prefixLength: Int): Int {
+        return if (prefixLength in 16..30) prefixLength else 24
+    }
+
     private fun lanHosts(phoneIp: String, prefix: String, prefixLength: Int): List<String> {
-        val prefixBits = prefixLength.coerceIn(16, 30)
+        val prefixBits = scanPrefixLength(prefixLength)
         val phoneValue = ipv4Long(phoneIp)
         if (phoneValue == null) {
             if (prefix.split('.').size != 3) return emptyList()
@@ -482,10 +515,30 @@ class MainActivity : FlutterActivity() {
     private fun samePrefix(ip: String, phoneIp: String, prefixLength: Int): Boolean {
         val left = ipv4Long(ip) ?: return false
         val right = ipv4Long(phoneIp) ?: return ip.startsWith("${phoneIp.substringBeforeLast('.')}.")
-        val bits = prefixLength.coerceIn(0, 32)
+        val bits = scanPrefixLength(prefixLength)
         if (bits == 0) return true
         val mask = if (bits == 32) 0xffffffffL else ((0xffffffffL shl (32 - bits)) and 0xffffffffL)
         return (left and mask) == (right and mask)
+    }
+
+    private fun rememberHost(
+        found: ConcurrentHashMap<String, MutableMap<String, String>>,
+        ip: String,
+        name: String = "",
+        mac: String = "",
+    ) {
+        val last = ip.substringAfterLast('.').toIntOrNull() ?: return
+        if (last !in 1..254) return
+        val previous = found[ip]
+        val merged = (previous ?: mutableMapOf("ip" to ip, "mac" to "")).toMutableMap()
+        merged["ip"] = ip
+        if (mac.isNotBlank() && isUnicastNeighbor(ip, mac)) {
+            merged["mac"] = mac
+        }
+        if (name.isNotBlank() && merged["name"].isNullOrBlank()) {
+            merged["name"] = name
+        }
+        found[ip] = merged
     }
 
     private fun rememberNeighbors(
@@ -522,7 +575,9 @@ class MainActivity : FlutterActivity() {
         return last in 1..254
     }
 
-    private fun touchHost(ip: String) {
+    private fun touchHost(ip: String): String? {
+        var alive = false
+        var name = ""
         var socket: DatagramSocket? = null
         try {
             socket = lanDatagram()
@@ -533,23 +588,38 @@ class MainActivity : FlutterActivity() {
         } finally {
             socket?.close()
         }
-        probeTcp(ip, intArrayOf(445, 139, 135, 3389, 22, 80, 443))
+        if (probeTcp(ip, intArrayOf(445, 139, 135, 3389, 22, 80, 443))) {
+            alive = true
+        }
         try {
-            InetAddress.getByName(ip).isReachable(180)
+            if (InetAddress.getByName(ip).isReachable(400)) {
+                alive = true
+            }
         } catch (_: Exception) {
             // ICMP is optional. TCP and UDP probes already trigger ARP.
         }
+        val llmnr = queryLlmnrName(ip)
+        if (llmnr != null) {
+            alive = true
+            if (llmnr.isNotBlank()) name = llmnr
+        }
+        val netbios = queryNetbiosName(ip)
+        if (netbios.isNotBlank()) {
+            alive = true
+            if (name.isBlank()) name = netbios
+        }
+        return if (alive) name else null
     }
 
-    private fun probeTcp(ip: String, ports: IntArray) {
+    private fun probeTcp(ip: String, ports: IntArray): Boolean {
         for (port in ports) {
-            var client: java.net.Socket? = null
+            var client: Socket? = null
             try {
-                client = java.net.Socket()
-                client.connect(java.net.InetSocketAddress(ip, port), 80)
-                return
-            } catch (_: Exception) {
-                // Closed ports still create a neighbor entry.
+                client = Socket()
+                client.connect(InetSocketAddress(ip, port), 220)
+                return true
+            } catch (error: Exception) {
+                if (tcpHostUp(error)) return true
             } finally {
                 try {
                     client?.close()
@@ -557,6 +627,18 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        return false
+    }
+
+    private fun tcpHostUp(error: Exception): Boolean {
+        if (error is ConnectException) return true
+        if (error is SocketException && error !is SocketTimeoutException) {
+            val message = error.message.orEmpty()
+            return message.contains("refused", ignoreCase = true) ||
+                message.contains("ECONNREFUSED", ignoreCase = true)
+        }
+        val cause = error.cause
+        return cause is ConnectException
     }
 
     private fun lanDatagram(): DatagramSocket {
@@ -634,6 +716,189 @@ class MainActivity : FlutterActivity() {
             offset += 18
         }
         return ""
+    }
+
+    private fun discoverNamedHosts(
+        phoneIp: String,
+        found: ConcurrentHashMap<String, MutableMap<String, String>>,
+    ) {
+        listenMulticast(found, phoneIp, "239.255.255.250", 1900, ssdpSearch(), 900)
+        listenMulticast(found, phoneIp, "224.0.0.251", 5353, mdnsServicesQuery(), 900)
+        listenMulticast(found, phoneIp, "224.0.0.252", 5355, llmnrProbeQuery(), 700)
+        listenBroadcast(found, phoneIp, 137, netbiosNodeStatusQuery(), 700)
+    }
+
+    private fun listenMulticast(
+        found: ConcurrentHashMap<String, MutableMap<String, String>>,
+        phoneIp: String,
+        group: String,
+        port: Int,
+        query: ByteArray,
+        waitMs: Int,
+    ) {
+        var socket: MulticastSocket? = null
+        try {
+            val local = readWlanAddress()?.first
+            socket = if (local.isNullOrBlank()) {
+                MulticastSocket(port)
+            } else {
+                MulticastSocket(null).apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(local, port))
+                }
+            }
+            socket.soTimeout = 200
+            val wifiInterface = wifiNetworkInterface()
+            val groupAddress = InetAddress.getByName(group)
+            if (wifiInterface != null) {
+                socket.joinGroup(InetSocketAddress(groupAddress, port), wifiInterface)
+            } else {
+                socket.joinGroup(groupAddress)
+            }
+            socket.send(DatagramPacket(query, query.size, groupAddress, port))
+            collectDatagrams(socket, found, phoneIp, waitMs)
+        } catch (error: Exception) {
+            Log.w("LedLan", "multicast $group failed: ${error.message}")
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun listenBroadcast(
+        found: ConcurrentHashMap<String, MutableMap<String, String>>,
+        phoneIp: String,
+        port: Int,
+        query: ByteArray,
+        waitMs: Int,
+    ) {
+        var socket: DatagramSocket? = null
+        try {
+            socket = lanDatagram()
+            socket.broadcast = true
+            socket.soTimeout = 200
+            val broadcast = localBroadcastAddress(phoneIp)
+            socket.send(DatagramPacket(query, query.size, broadcast, port))
+            collectDatagrams(socket, found, phoneIp, waitMs)
+        } catch (error: Exception) {
+            Log.w("LedLan", "broadcast $port failed: ${error.message}")
+        } finally {
+            try {
+                socket?.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun collectDatagrams(
+        socket: DatagramSocket,
+        found: ConcurrentHashMap<String, MutableMap<String, String>>,
+        phoneIp: String,
+        waitMs: Int,
+    ) {
+        val deadline = System.currentTimeMillis() + waitMs
+        val buffer = ByteArray(1500)
+        while (System.currentTimeMillis() < deadline) {
+            val packet = DatagramPacket(buffer, buffer.size)
+            try {
+                socket.receive(packet)
+            } catch (_: Exception) {
+                continue
+            }
+            val ip = packet.address?.hostAddress ?: continue
+            if (ip == phoneIp || !ip.contains('.')) continue
+            val name = parseDiscoveryName(packet.data, packet.length)
+            rememberHost(found, ip, name)
+        }
+    }
+
+    private fun parseDiscoveryName(data: ByteArray, length: Int): String {
+        val netbios = parseNetbiosName(data, length)
+        if (netbios.isNotBlank()) return netbios
+        val text = String(data, 0, length, Charsets.US_ASCII)
+        val server = Regex("(?im)^SERVER:\\s*(.+)$").find(text)?.groupValues?.getOrNull(1)?.trim()
+        if (!server.isNullOrBlank()) return server.take(48)
+        return ""
+    }
+
+    private fun wifiNetworkInterface(): NetworkInterface? {
+        return try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            for (networkInterface in interfaces) {
+                val name = networkInterface.name.lowercase()
+                if (name.contains("wlan") || name.contains("wifi") || name.contains("eth")) {
+                    if (networkInterface.isUp) return networkInterface
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun localBroadcastAddress(phoneIp: String): InetAddress {
+        val parts = phoneIp.split('.')
+        val broadcast = if (parts.size == 4) {
+            "${parts[0]}.${parts[1]}.${parts[2]}.255"
+        } else {
+            "255.255.255.255"
+        }
+        return InetAddress.getByName(broadcast)
+    }
+
+    private fun ssdpSearch(): ByteArray {
+        return (
+            "M-SEARCH * HTTP/1.1\r\n" +
+                "HOST: 239.255.255.250:1900\r\n" +
+                "MAN: \"ssdp:discover\"\r\n" +
+                "MX: 1\r\n" +
+                "ST: ssdp:all\r\n" +
+                "\r\n"
+            ).toByteArray(Charsets.US_ASCII)
+    }
+
+    private fun mdnsServicesQuery(): ByteArray {
+        return dnsQuery("_services._dns-sd._udp.local", unicast = false)
+    }
+
+    private fun llmnrProbeQuery(): ByteArray {
+        return dnsQuery("wpad", unicast = true, type = 1)
+    }
+
+    private fun queryLlmnrName(ip: String): String? {
+        var socket: DatagramSocket? = null
+        return try {
+            socket = lanDatagram()
+            socket.soTimeout = 280
+            val query = llmnrProbeQuery()
+            val address = InetAddress.getByName(ip)
+            socket.send(DatagramPacket(query, query.size, address, 5355))
+            val buffer = ByteArray(512)
+            val response = DatagramPacket(buffer, buffer.size)
+            socket.receive(response)
+            parseDiscoveryName(response.data, response.length)
+        } catch (_: Exception) {
+            null
+        } finally {
+            socket?.close()
+        }
+    }
+
+    private fun dnsQuery(name: String, unicast: Boolean, type: Int = 12): ByteArray {
+        val labels = name.split('.')
+        val body = ArrayList<Byte>()
+        body.addAll(listOf(0x12, 0x34, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00).map { it.toByte() })
+        for (label in labels) {
+            val bytes = label.toByteArray(Charsets.US_ASCII)
+            body.add(bytes.size.toByte())
+            bytes.forEach { body.add(it) }
+        }
+        body.add(0)
+        val qclass = if (unicast) 0x8001 else 0x0001
+        body.addAll(listOf((type shr 8), (type and 0xff), (qclass shr 8), (qclass and 0xff)).map { it.toByte() })
+        return body.toByteArray()
     }
 
     private fun acquireMulticastLock() {

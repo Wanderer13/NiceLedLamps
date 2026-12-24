@@ -224,7 +224,7 @@ class SoftwarePatternEngine {
   static const RgbColor treeRed = RgbColor(220, 16, 24);
   static const RgbColor treeGold = RgbColor(255, 196, 40);
   static const RgbColor treeWhite = RgbColor(255, 236, 200);
-  static const RgbColor snowDim = RgbColor(40, 56, 80);
+  static const RgbColor snowDim = RgbColor(96, 128, 168);
   static const RgbColor snowWhite = RgbColor(230, 240, 255);
   static const RgbColor snowIce = RgbColor(120, 190, 255);
   static const RgbColor hollyRed = RgbColor(220, 16, 24);

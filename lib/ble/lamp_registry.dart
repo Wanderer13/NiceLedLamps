@@ -585,7 +585,7 @@ class LampRegistry extends ChangeNotifier {
     _waiting.remove(id);
     _heldPatterns.remove(id);
     await _persistRemembered();
-    if (_connected.isEmpty) stopPattern();
+    if (_connected.isEmpty) unawaited(stopPattern());
     status = _statusAfterLinkChange();
     _syncKeepAlive();
     _ensureRetry();
@@ -726,7 +726,7 @@ class LampRegistry extends ChangeNotifier {
   Future<void> applyPower(bool on) async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    stopPattern();
+    await stopPattern();
     lamp.powerOn = on;
     notifyListeners();
     if (lamp.reachable) {
@@ -738,7 +738,7 @@ class LampRegistry extends ChangeNotifier {
   Future<void> applySolidColor() async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    stopPattern();
+    await stopPattern();
     lamp.colorNeeded = true;
     notifyListeners();
     await applyColor(lamp.color);
@@ -824,12 +824,12 @@ class LampRegistry extends ChangeNotifier {
       });
       return;
     }
-    stopPattern();
     lamp.colorNeeded = true;
     lamp.color = next;
     lamp.white = 0;
     lamp.powerOn = true;
     notifyListeners();
+    await stopPattern();
     _colorTimer?.cancel();
     if (immediate) {
       await _sendColor(id, next);
@@ -920,12 +920,12 @@ class LampRegistry extends ChangeNotifier {
   Future<void> testColorChannel(RgbColor color) async {
     final lamp = activeLamp;
     if (lamp == null || !lamp.reachable) return;
-    stopPattern();
     lamp.colorNeeded = true;
     lamp.color = color;
     lamp.white = 0;
     lamp.powerOn = true;
     notifyListeners();
+    await stopPattern();
     await _sendColor(lamp.id, color);
   }
 
@@ -1004,10 +1004,11 @@ class LampRegistry extends ChangeNotifier {
   Future<void> applyWhite(int value) async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    stopPattern();
     lamp.white = value.clamp(0, 255);
     lamp.powerOn = true;
+    lamp.colorNeeded = true;
     notifyListeners();
+    await stopPattern();
     if (lamp.reachable) {
       await _serializeLamp(lamp.id, () async {
         if (lamp.supportsWhite) await lamp.setWhite(lamp.white);
@@ -1019,7 +1020,7 @@ class LampRegistry extends ChangeNotifier {
   Future<void> applyMode(int modeId) async {
     final lamp = activeLamp;
     if (lamp == null) return;
-    stopPattern();
+    await stopPattern();
     lamp.colorNeeded = false;
     lamp.powerOn = true;
     lamp.activeModeId = modeId;
@@ -1048,12 +1049,18 @@ class LampRegistry extends ChangeNotifier {
         other.speed = lamp.speed;
       }
       _restartPaceTimer();
-      await _repaintActiveLampModes();
+      if (_paceNeedsPhoneTimer()) {
+        unawaited(_tickPaceChase());
+      }
+      await _updateStoredMotionSpeed();
     } else {
       final id = activeId;
-      if (id != null) _restartPatternTimer(id);
+      if (id != null) {
+        _restartPatternTimer(id);
+        unawaited(_tickPattern(id));
+      }
       if (_lampHasPaint(lamp.id)) {
-        await _repaintActiveLampModes();
+        await _updateStoredMotionSpeed();
       }
     }
     if (lamp.reachable) {
@@ -1062,17 +1069,19 @@ class LampRegistry extends ChangeNotifier {
     await _persistRemembered();
   }
 
-  void startPattern(SoftwarePattern pattern) {
+  Future<void> startPattern(SoftwarePattern pattern) async {
     final id = activeId;
     if (id == null) return;
     if (pattern == SoftwarePattern.pace) {
+      await _stopPaceChase();
+      await stopPattern();
       _startPaceChase();
       notifyListeners();
       unawaited(_persistRemembered());
       return;
     }
-    _stopPaceChase();
-    stopPattern();
+    await _stopPaceChase();
+    await stopPattern();
     _startPatternFor(id, pattern);
     notifyListeners();
     unawaited(_persistRemembered());
@@ -1084,9 +1093,6 @@ class LampRegistry extends ChangeNotifier {
     if (pattern == SoftwarePattern.pace) {
       _startPaceChase();
       return;
-    }
-    if (lamp.lampPaintActive && !_usesStoredEffect(lamp, pattern)) {
-      unawaited(_stopLampPaint(lamp));
     }
     _stopSession(id);
     lamp.colorNeeded = pattern.needsColor;
@@ -1107,13 +1113,14 @@ class LampRegistry extends ChangeNotifier {
     session.timer = Timer.periodic(_patternInterval(lamp.speed, pattern, lamp), (_) {
       unawaited(_tickPattern(id));
     });
+    unawaited(_tickPattern(id));
     _ensureWatchdog();
   }
 
   void _startPaceChase() {
     final source = activeLamp;
     if (source == null) return;
-    _stopPaceChase(keepHeld: false, stopPaint: false);
+    unawaited(_stopPaceChase(keepHeld: false, stopPaint: false));
     for (final lamp in _connected.values) {
       _stopSession(lamp.id);
       lamp.paceColors = List<RgbColor>.from(source.paceColors);
@@ -1157,14 +1164,14 @@ class LampRegistry extends ChangeNotifier {
     );
   }
 
-  void _stopPaceChase({bool keepHeld = false, bool stopPaint = true}) {
+  Future<void> _stopPaceChase({bool keepHeld = false, bool stopPaint = true}) async {
     _paceTimer?.cancel();
     _paceTimer = null;
     _paceBusy = false;
     for (final id in _connected.keys.toList()) {
       final lamp = _connected[id];
       if (stopPaint && lamp != null && lamp.lampPaintActive) {
-        unawaited(_stopLampPaint(lamp));
+        await _stopLampPaint(lamp);
       }
       if (_sessions[id]?.pattern == SoftwarePattern.pace) {
         _stopSession(id);
@@ -1242,6 +1249,30 @@ class LampRegistry extends ChangeNotifier {
     }
   }
 
+  Future<void> _updateStoredMotionSpeed() async {
+    for (final lamp in _connected.values) {
+      final pattern = _patternFor(lamp.id);
+      if (pattern == null || !_usesStoredEffect(lamp, pattern) || !lamp.reachable) {
+        continue;
+      }
+      if (lamp.family == ProtocolFamily.lednet) {
+        await _serializeLamp(lamp.id, () {
+          return lamp.updatePaintMotion(
+            motion: pattern.lampMotion,
+            speed: lamp.speed,
+            colors: SoftwarePatternEngine.lampPicture(
+              pattern,
+              lamp.ledCount,
+              paceColors: lamp.paceColors,
+            ),
+          );
+        });
+        continue;
+      }
+      await _paintLampPattern(lamp, pattern);
+    }
+  }
+
   Future<void> _stopLampPaint(ConnectedLamp lamp) async {
     if (!lamp.reachable) {
       lamp.lampPaintActive = false;
@@ -1289,9 +1320,11 @@ class LampRegistry extends ChangeNotifier {
     final level = speed.clamp(0, 100);
     final floor = lamp?.link == LampLink.wifi ? 20 : 50;
     if (pattern == SoftwarePattern.pace || pattern == SoftwarePattern.holly) {
-      return Duration(milliseconds: (80 - (level * 0.6)).round().clamp(floor, 80));
+      final mapped = (120 - (level * 0.7)).round();
+      return Duration(milliseconds: mapped.clamp(floor, 120));
     }
-    return Duration(milliseconds: (140 - (level * 1.2)).round().clamp(floor, 140));
+    final mapped = (140 - (level * 0.9)).round();
+    return Duration(milliseconds: mapped.clamp(floor, 140));
   }
 
   void _restartPatternTimer(String id) {
@@ -1304,10 +1337,12 @@ class LampRegistry extends ChangeNotifier {
     });
   }
 
-  void stopPattern() {
+  Future<void> stopPattern() async {
     final id = activeId;
     if (paceChaseActive) {
-      _stopPaceChase();
+      await _stopPaceChase();
+      final lamp = activeLamp;
+      if (lamp != null) lamp.colorNeeded = true;
       notifyListeners();
       unawaited(_persistRemembered());
       return;
@@ -1315,11 +1350,14 @@ class LampRegistry extends ChangeNotifier {
     if (id == null) return;
     final lamp = _connected[id];
     if (lamp != null && lamp.lampPaintActive) {
-      unawaited(_stopLampPaint(lamp));
+      await _stopLampPaint(lamp);
     }
     final hadPattern = _sessions[id]?.pattern != null || _heldPatterns.containsKey(id);
     _stopSession(id);
     _heldPatterns.remove(id);
+    if (lamp != null && hadPattern) {
+      lamp.colorNeeded = true;
+    }
     if (hadPattern) {
       notifyListeners();
       unawaited(_persistRemembered());

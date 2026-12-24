@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../ble/lamp_registry.dart';
@@ -50,7 +52,7 @@ class ControlPanel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final showWhite = registry.targets.any((lamp) => lamp.supportsWhite);
+    final showWhite = registry.targets.isNotEmpty;
     final steady = registry.activePattern == null && registry.colorNeeded;
     final showColor = registry.connected.isNotEmpty && registry.colorNeeded;
 
@@ -96,7 +98,7 @@ class ControlPanel extends StatelessWidget {
           max: 100,
           onChanged: registry.targets.isEmpty
               ? null
-              : (value) => registry.previewSpeed(value.round()),
+              : (value) => registry.applySpeed(value.round()),
           onChangeEnd: registry.targets.isEmpty
               ? null
               : (value) => registry.applySpeed(value.round()),
@@ -128,9 +130,9 @@ class ControlPanel extends StatelessWidget {
                       ? null
                       : (selected) {
                           if (selected) {
-                            registry.startPattern(pattern);
+                            unawaited(registry.startPattern(pattern));
                           } else {
-                            registry.stopPattern();
+                            unawaited(registry.stopPattern());
                           }
                         },
                 ),

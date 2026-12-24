@@ -48,6 +48,14 @@ static int parse_neighbors(char *out, size_t out_size) {
     timeout.tv_usec = 0;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
 
+    struct sockaddr_nl local;
+    memset(&local, 0, sizeof(local));
+    local.nl_family = AF_NETLINK;
+    local.nl_pid = 0;
+    if (bind(fd, (struct sockaddr *)&local, sizeof(local)) < 0) {
+        __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "netlink bind failed: %d", errno);
+    }
+
     struct {
         struct nlmsghdr header;
         struct ndmsg payload;
@@ -59,7 +67,12 @@ static int parse_neighbors(char *out, size_t out_size) {
     request.header.nlmsg_seq = 1;
     request.payload.ndm_family = AF_INET;
 
-    if (send(fd, &request, request.header.nlmsg_len, 0) < 0) {
+    struct sockaddr_nl kernel;
+    memset(&kernel, 0, sizeof(kernel));
+    kernel.nl_family = AF_NETLINK;
+    kernel.nl_pid = 0;
+
+    if (sendto(fd, &request, request.header.nlmsg_len, 0, (struct sockaddr *)&kernel, sizeof(kernel)) < 0) {
         __android_log_print(ANDROID_LOG_WARN, LOG_TAG, "netlink dump failed: %d", errno);
         close(fd);
         return -1;
@@ -132,7 +145,7 @@ static int parse_neighbors(char *out, size_t out_size) {
 JNIEXPORT jstring JNICALL
 Java_com_niceledlamps_ArpLookup_dumpNeighbors(JNIEnv *env, jclass clazz) {
     (void)clazz;
-    char out[8192];
+    char out[65536];
     out[0] = '\0';
     if (parse_neighbors(out, sizeof(out)) != 0) {
         return (*env)->NewStringUTF(env, "");
