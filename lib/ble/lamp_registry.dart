@@ -81,7 +81,7 @@ class LampRegistry extends ChangeNotifier {
   bool connecting = false;
   bool showAllBle = false;
   bool bluetoothOff = false;
-  bool showStatusIcon = true;
+  bool showStatusIcon = LampKeepAlive.showStatusIcon;
   String status = 'Ready to search';
   String? lastError;
   String? activeId;

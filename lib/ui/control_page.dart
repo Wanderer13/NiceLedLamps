@@ -9,6 +9,7 @@ import '../patterns/software_patterns.dart';
 import '../protocol/lamp_models.dart';
 import 'mode_controls.dart';
 import 'own_mode_page.dart';
+import 'page_padding.dart';
 
 class ControlPage extends StatefulWidget {
   const ControlPage({super.key, required this.registry});
@@ -41,7 +42,7 @@ class _ControlPageState extends State<ControlPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Modes')),
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: pagePadding(context, const EdgeInsets.all(16)),
         children: [ControlPanel(registry: widget.registry)],
       ),
     );

@@ -11,6 +11,7 @@ import '../patterns/own_mode.dart';
 import '../patterns/software_patterns.dart';
 import '../protocol/lamp_models.dart';
 import 'mode_controls.dart';
+import 'page_padding.dart';
 
 enum _Lights {
   whole('Whole garland'),
@@ -213,7 +214,7 @@ class _OwnModePageState extends State<OwnModePage> {
           actions: [TextButton(onPressed: _save, child: const Text('Save'))],
         ),
         body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+          padding: pagePadding(context, const EdgeInsets.fromLTRB(16, 8, 16, 32)),
           children: [
             Text(
               'Changes show on ${_lamp.name} right away. Go back without saving to undo them.',

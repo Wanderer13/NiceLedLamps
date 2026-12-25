@@ -1,0 +1,35 @@
+Nice LED Lamps controls many common LED garlands, strips, and lamps from one app. Open it, tap a garland, and pick a mode.
+
+MODES
+- Calm and fast modes, including Wave, Comet, Twinkle, Pace, Tree, Snow, and Holly
+- Each mode remembers its own brightness, speed, colors, and options, as far as the lamp supports them
+- The lamp plays the mode itself, so it keeps going after you close the app
+
+YOUR OWN MODES
+- Build a mode from an animation, your colors, and your speed
+- On supported garlands, paint groups of LEDs or each LED
+
+SEVERAL LAMPS
+- Connect up to 6 Bluetooth garlands and control each one separately
+- Saved garlands reconnect with their last light when they are back in range
+- Optional: keep the Bluetooth link while you use other apps
+
+COLORS
+- Color wheel, white, and palettes of up to 12 colors, depending on the lamp
+- Fix strips that show red as green with a quick color order test
+
+INFRARED REMOTES
+- On phones with an IR blaster, control garlands that only have an infrared remote
+- Find your remote step by step, or build one button by button
+
+WHAT WORKS
+- Bluetooth lamps that appear with names such as ELK-BLEDOM, MELK, Triones, LEDBLE, GATT--DEMO, LEDnetWF, or IOTBT
+- Wi-Fi lamps that use the Magic Home local protocol, on the same network as the phone
+- Infrared remotes with 6 to 44 keys
+
+Available colors and options depend on the lamp. Lamps that use only a radio remote, without Bluetooth, Wi-Fi, or infrared, are not supported.
+
+PRIVACY
+No account, no ads, no analytics. Your lamps and modes are saved on your phone.
+
+This is an independent app. It is not made or endorsed by the makers of these lamps, and their names belong to their owners.

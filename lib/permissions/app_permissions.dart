@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import '../build_channel.dart';
+
 /// Serializes Android runtime permission dialogs.
 ///
 /// A freshly installed APK has to ask for these itself. USB test installs often
@@ -81,7 +83,9 @@ class AppPermissions {
   static Future<void> _requestWifi() async {
     if (kIsWeb || !Platform.isAndroid) return;
     await Permission.nearbyWifiDevices.request();
-    await Permission.locationWhenInUse.request();
+    // Location only adds the network name. The Play build does without it; on
+    // Android 11 and older the Bluetooth request above already covers it.
+    if (!isPlayBuild) await Permission.locationWhenInUse.request();
     await _requestLocalNetwork();
   }
 

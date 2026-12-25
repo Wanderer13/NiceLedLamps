@@ -1,0 +1,4 @@
+First release on Google Play.
+- Control LED garlands and lamps over Bluetooth, Wi-Fi, or infrared
+- Separate settings for every mode
+- Make your own modes, down to single LEDs on supported garlands

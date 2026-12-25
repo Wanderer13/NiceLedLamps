@@ -8,6 +8,7 @@ import '../ir/ir_library.dart';
 import '../ir/ir_remote.dart';
 import 'ir_discover_page.dart';
 import 'ir_remote_page.dart';
+import 'page_padding.dart';
 
 /// Ways to add an infrared garland.
 class IrSetupPage extends StatefulWidget {
@@ -101,7 +102,7 @@ class _IrSetupPageState extends State<IrSetupPage> {
         return Scaffold(
           appBar: AppBar(title: const Text('Add an IR garland')),
           body: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: pagePadding(context, const EdgeInsets.all(16)),
             children: [
               IrNotice(infrared: widget.infrared),
               const Text(
@@ -224,7 +225,7 @@ class _IrFinderPageState extends State<IrFinderPage> {
       builder: (context, _) => Scaffold(
         appBar: AppBar(title: const Text('Find my remote')),
         body: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: pagePadding(context, const EdgeInsets.all(16)),
           children: [
             IrNotice(infrared: widget.infrared),
             ...switch (_finder.phase) {

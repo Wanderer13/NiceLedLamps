@@ -6,6 +6,7 @@ import '../ir/ir_controller.dart';
 import '../ir/ir_protocol.dart';
 import '../ir/ir_remote.dart';
 import 'ir_discover_page.dart';
+import 'page_padding.dart';
 
 const String irNoEmitterText =
     'This phone has no infrared (IR) blaster, so it cannot send remote codes. '
@@ -204,7 +205,7 @@ class IrTryPage extends StatelessWidget {
       builder: (context, _) => Scaffold(
         appBar: AppBar(title: Text(name)),
         body: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: pagePadding(context, const EdgeInsets.all(16)),
           children: [
             IrNotice(infrared: infrared),
             const Text(
@@ -348,7 +349,7 @@ class _IrRemotePageState extends State<IrRemotePage> {
             ],
           ),
           body: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: pagePadding(context, const EdgeInsets.all(16)),
             children: [
               IrNotice(infrared: _infrared),
               Text(

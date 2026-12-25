@@ -244,6 +244,30 @@ void main() {
     expect(rig.registry.ownModes, isEmpty);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('the system back gesture leaves the editor and restores the light', (
+    tester,
+  ) async {
+    _phone(tester);
+    tester.view.padding = const FakeViewPadding(bottom: 48);
+    final rig = _Rig(ProtocolFamily.lednet, leds: 10);
+    addTearDown(rig.close);
+    await tester.pumpWidget(MaterialApp(home: ControlPage(registry: rig.registry)));
+    await tester.tap(find.text('Snow'));
+    await _settle(tester);
+    await tester.tap(find.text('New mode'));
+    await _settle(tester);
+    expect(rig.registry.activeOwnMode, isNotNull);
+    final list = tester.widget<ListView>(find.byType(ListView));
+    expect(list.padding!.resolve(TextDirection.ltr).bottom, 32 + 48);
+
+    await tester.binding.handlePopRoute();
+    await _settle(tester);
+    expect(find.text('Modes'), findsOneWidget);
+    expect(rig.registry.activeOwnMode, isNull);
+    expect(rig.registry.activePattern, SoftwarePattern.snow);
+    expect(rig.registry.ownModes, isEmpty);
+  });
 }
 
 void _phone(WidgetTester tester) {

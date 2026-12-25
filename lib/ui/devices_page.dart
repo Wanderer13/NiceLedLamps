@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../ble/lamp_registry.dart';
+import '../build_channel.dart';
 import '../wifi/router_devices.dart';
 import '../wifi/wifi_link.dart';
+import 'page_padding.dart';
 
 class DevicesPage extends StatefulWidget {
   const DevicesPage({super.key, required this.registry, this.autoScan = true});
@@ -103,7 +105,7 @@ class _DevicesPageState extends State<DevicesPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        padding: pagePadding(context, const EdgeInsets.fromLTRB(16, 12, 16, 16)),
         children: [
           Text(
             'Other nearby devices. Garlands stay on the first tab.',
@@ -149,6 +151,11 @@ class _DevicesPageState extends State<DevicesPage> {
             ],
             const SizedBox(height: 8),
             Text('${lan.info.ssid} · ${lan.clients.length} devices'),
+            if (isPlayBuild)
+              Text(
+                'Some devices do not answer apps and may be missing.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             const SizedBox(height: 8),
             for (final client in _sortedClients(lan.clients))
               Card(

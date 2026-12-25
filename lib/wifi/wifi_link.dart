@@ -1,14 +1,20 @@
 import 'package:flutter/services.dart';
 
+import '../build_channel.dart';
+
 /// Keeps local traffic on Wi-Fi while a VPN or mobile data is also up.
 class WifiLink {
   static const MethodChannel _channel = MethodChannel('niceledlamps/wifi');
 
-  static const String vpnHint =
-      'A VPN on this phone keeps this app off your Wi-Fi network. '
-      'Devices are still listed, but Wi-Fi lamps cannot be controlled. '
-      'In AmneziaVPN, open the app split tunneling settings and exclude '
-      'Nice LED Lamps, then reconnect the VPN.';
+  static const String vpnHint = isPlayBuild
+      ? 'A VPN on this phone keeps this app off your Wi-Fi network. '
+            'Many devices are missing here, and Wi-Fi lamps cannot be controlled. '
+            'If your VPN app has split tunneling, exclude Nice LED Lamps there, '
+            'then reconnect the VPN.'
+      : 'A VPN on this phone keeps this app off your Wi-Fi network. '
+            'Devices are still listed, but Wi-Fi lamps cannot be controlled. '
+            'In AmneziaVPN, open the app split tunneling settings and exclude '
+            'Nice LED Lamps, then reconnect the VPN.';
 
   /// Runs [action] with new sockets tied to Wi-Fi, when Android allows it.
   /// Sockets opened inside stay on Wi-Fi after it returns.

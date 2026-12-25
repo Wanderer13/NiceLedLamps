@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../wifi/router_devices.dart';
+import 'page_padding.dart';
 
 class NetworkPage extends StatefulWidget {
   const NetworkPage({super.key});
@@ -53,7 +54,7 @@ class _NetworkPageState extends State<NetworkPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        padding: pagePadding(context, const EdgeInsets.fromLTRB(16, 12, 16, 16)),
         children: [
           const Text('Clients of the current router. This list is separate from garland search.'),
           const SizedBox(height: 12),

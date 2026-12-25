@@ -83,7 +83,13 @@ class LampKeepAliveService : Service() {
         } else {
             "Keeping $count garlands"
         }
-        val notification = Notification.Builder(this, CHANNEL_ID)
+        val builder = if (Build.VERSION.SDK_INT >= 26) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notification = builder
             .setContentTitle("Nice LED Lamps")
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_stat_lamp)

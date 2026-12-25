@@ -136,7 +136,8 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun requestLocalNetworkAccess(result: MethodChannel.Result) {
-        if (Build.VERSION.SDK_INT < 36) {
+        // The Play build targets SDK 36, where Android grants local access by itself.
+        if (!BuildConfig.FULL_LAN_SCAN || Build.VERSION.SDK_INT < 36) {
             result.success(true)
             return
         }
@@ -191,15 +192,12 @@ class MainActivity : FlutterActivity() {
         }
 
         val capabilities = wifiNetwork?.let { connectivity.getNetworkCapabilities(it) }
-        val transportInfo = capabilities?.transportInfo
-        val rawSsid = when (transportInfo) {
-            is WifiInfo -> transportInfo.ssid
-            else -> {
-                @Suppress("DEPRECATION")
-                wifi.connectionInfo?.ssid
-            }
-        } ?: ""
-        var ssid = cleanSsid(rawSsid)
+        val networkSsid = if (Build.VERSION.SDK_INT >= 29) {
+            (capabilities?.transportInfo as? WifiInfo)?.ssid
+        } else {
+            null
+        }
+        var ssid = cleanSsid(networkSsid ?: "")
         if (ssid.isBlank()) {
             @Suppress("DEPRECATION")
             ssid = cleanSsid(wifi.connectionInfo?.ssid ?: "")
@@ -297,7 +295,9 @@ class MainActivity : FlutterActivity() {
         ).joinToString(".")
     }
 
+    /** Always empty in the Play build: Android hides the table from targetSdk 32 on. */
     private fun readArpTable(): List<Map<String, String>> {
+        if (!BuildConfig.FULL_LAN_SCAN) return emptyList()
         val merged = LinkedHashMap<String, Map<String, String>>()
         for (entry in readNetlinkNeighbors() + readProcArp() + readIpNeigh()) {
             val ip = entry["ip"] ?: continue
@@ -403,7 +403,16 @@ class MainActivity : FlutterActivity() {
         val scanPrefix = scanPrefixLength(prefixLength)
         try {
             val hosts = lanHosts(phoneIp, prefix, scanPrefix)
-            if (sweepWifiInterface(hosts, phoneIp, prefix, scanPrefix, found)) {
+            if (!BuildConfig.FULL_LAN_SCAN) {
+                // Lamps first: they answer on their own port and may ignore the other probes.
+                findOpenPort(hosts, LAMP_PORT, bound, found, lamp = true)
+                if (vpnBlocksWifi()) {
+                    // Only sockets tied to the Wi-Fi interface get past the VPN.
+                    for (port in VPN_PROBE_PORTS) findOpenPort(hosts, port, bound, found)
+                    return found.values.toList()
+                }
+                probeHosts(hosts, found, threads = 96)
+            } else if (sweepWifiInterface(hosts, phoneIp, prefix, scanPrefix, found)) {
                 if (vpnBlocksWifi()) {
                     // Name lookups would go into the tunnel and only time out.
                     markWifiLamps(phoneIp, found)
@@ -436,7 +445,7 @@ class MainActivity : FlutterActivity() {
             }
             nameJobs.forEach { runCatching { it.get(1, TimeUnit.SECONDS) } }
             names.shutdownNow()
-            markWifiLamps(phoneIp, found)
+            if (BuildConfig.FULL_LAN_SCAN) markWifiLamps(phoneIp, found)
         } catch (error: Exception) {
             Log.w("LedLan", "sweep failed: ${error.message}")
             rememberNeighbors(phoneIp, prefix, scanPrefix, found)
@@ -485,6 +494,27 @@ class MainActivity : FlutterActivity() {
             .forEach { ip -> found[ip]?.set("lamp", "1") }
     }
 
+    /** Adds every host that accepts a connection on [port]. */
+    private fun findOpenPort(
+        hosts: List<String>,
+        port: Int,
+        boundToWifi: Boolean,
+        found: ConcurrentHashMap<String, MutableMap<String, String>>,
+        lamp: Boolean = false,
+    ) {
+        // A process bound to Wi-Fi needs no interface, which older kernels refuse to set.
+        val interfaceName = if (boundToWifi) "" else wifiInterfaceName()
+        for (part in hosts.chunked(MAX_PORT_CHECKS)) {
+            ArpLookup.openPorts(interfaceName, part.joinToString("\n"), port, 1200)
+                .lineSequence()
+                .filter { it.isNotBlank() }
+                .forEach { ip ->
+                    rememberHost(found, ip)
+                    if (lamp) found[ip]?.set("lamp", "1")
+                }
+        }
+    }
+
     private fun wifiInterfaceName(): String = wifiNetworkInterface()?.name ?: "wlan0"
 
     /** True when a VPN covers this app and does not let it use Wi-Fi directly. */
@@ -505,9 +535,10 @@ class MainActivity : FlutterActivity() {
     private fun probeHosts(
         hosts: List<String>,
         found: ConcurrentHashMap<String, MutableMap<String, String>>,
+        threads: Int = 32,
     ) {
         if (hosts.isEmpty()) return
-        val pool = Executors.newFixedThreadPool(32)
+        val pool = Executors.newFixedThreadPool(threads)
         val jobs = hosts.map { ip ->
             pool.submit {
                 val name = touchHost(ip)
@@ -986,7 +1017,8 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun requestBatteryExemptionOnce() {
-        if (Build.VERSION.SDK_INT < 23) return
+        // Google Play does not allow this prompt for an app like this one.
+        if (!BuildConfig.FULL_LAN_SCAN) return
         val prefs = getSharedPreferences("niceledlamps", MODE_PRIVATE)
         if (prefs.getBoolean("asked_battery", false)) return
         val power = getSystemService(POWER_SERVICE) as PowerManager
@@ -1004,5 +1036,9 @@ class MainActivity : FlutterActivity() {
     companion object {
         const val ENGINE_ID = "niceledlamps"
         private const val LAMP_PORT = 5577
+
+        /** The most addresses `arp_lookup.c` checks in one call. */
+        private const val MAX_PORT_CHECKS = 256
+        private val VPN_PROBE_PORTS = intArrayOf(80, 443, 445)
     }
 }

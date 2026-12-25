@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+import '../build_channel.dart';
 import '../permissions/app_permissions.dart';
 import 'wifi_link.dart';
 
@@ -151,7 +152,8 @@ class RouterDeviceScanner {
         (client) => client.ip != info.phoneIp && client.ip != info.gateway,
       );
       // Ordinary probes cannot leave the VPN tunnel, so there is no fallback then.
-      if (extras.isNotEmpty || vpnBlocked) return swept;
+      // The Play build has already tried the same probes natively.
+      if (extras.isNotEmpty || vpnBlocked || isPlayBuild) return swept;
       final fallback = await _fallbackSweep(info);
       final merged = <String, RouterClient>{};
       for (final client in [...swept, ...fallback, ...await _readArp()]) {

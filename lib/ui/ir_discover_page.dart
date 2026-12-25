@@ -6,6 +6,7 @@ import '../ir/ir_controller.dart';
 import '../ir/ir_protocol.dart';
 import '../ir/ir_remote.dart';
 import 'ir_remote_page.dart';
+import 'page_padding.dart';
 
 /// Reads `00` or `00 EF` as a NEC address and adds the command to it.
 IrCode? irCodeForAddress(String text, int command) {
@@ -130,7 +131,7 @@ class _IrDiscoverPageState extends State<IrDiscoverPage> {
         return Scaffold(
           appBar: AppBar(title: const Text('Discover buttons')),
           body: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: pagePadding(context, const EdgeInsets.all(16)),
             children: [
               IrNotice(infrared: widget.infrared),
               const Text(

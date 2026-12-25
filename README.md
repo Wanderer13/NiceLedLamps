@@ -23,12 +23,12 @@ Phone app for Chinese LED lamps and garlands.
 - Lets you add a Bluetooth lamp that the scan did not list as a garland
 - Keeps other Bluetooth devices and Wi-Fi network clients on a second tab
 - Can also find Magic Home Wi-Fi lamps on the same network, or connect one by IP
-- Lists Wi-Fi devices even while a VPN is on, and says what the VPN blocks
+- Lists Wi-Fi devices even while a VPN is on, and says what the VPN blocks. The Google Play version finds fewer of them; see [Two versions](#two-versions)
 - Works as an infrared remote for garlands without Bluetooth or Wi-Fi, on phones with an IR blaster
 
 ## How to use it
 
-Install the Android APK on the phone, then:
+Install the app from Google Play once it is published there, or the [local APK](releases/README.md), then:
 
 1. Turn the garlands on and enable Bluetooth on the phone.
 2. Open the app and allow Bluetooth.
@@ -85,6 +85,15 @@ A lamp usually accepts only one Bluetooth connection. Close the vendor app befor
 
 The LD-20 garland uses the MR Star app and appears in a Bluetooth scan as `GATT--DEMO`, not as the article number on the box.
 
+## Two versions
+
+Google Play requires a newer Android target, which hides the phone's list of network neighbors from apps. So there are two versions:
+
+- **Google Play:** the Devices tab misses devices that do not answer, such as computers that ignore ping. **Show status icon** is off until you turn it on. With a VPN on, only devices with common open ports are listed.
+- **Local APK**, called Nice LED Lamps Local on the phone: the full device list, as described here.
+
+Lamps, modes, and infrared remotes work the same in both. The two apps do not share saved garlands and modes.
+
 ## Supported families
 
 - ELK / Lotus Lantern: `ELK-BLEDOM`, `ELK-BLEDDM`, `MELK-`, and similar names
@@ -99,6 +108,8 @@ The advertised name is only a hint. After a Bluetooth connection, the protocol i
 
 ## Documentation
 
-- [Build the APK](docs/build.md)
+- [Build the app](docs/build.md)
+- [Publish on Google Play](store/play-console.md)
+- [Privacy policy](docs/privacy.md)
 - [Protocols](docs/protocols.md)
 - [Releases](releases/README.md)

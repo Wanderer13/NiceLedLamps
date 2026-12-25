@@ -10,7 +10,7 @@ import 'app_settings.dart';
 class LampKeepAlive {
   static const MethodChannel _channel = MethodChannel('niceledlamps/keep_alive');
   static int _lastCount = -1;
-  static bool showStatusIcon = true;
+  static bool showStatusIcon = AppSettings.statusIconDefault;
   static bool _loaded = false;
   static void Function()? onHeartbeat;
 

@@ -1,0 +1,1 @@
+Control LED garlands and lamps over Bluetooth, Wi-Fi, or infrared

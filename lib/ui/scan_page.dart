@@ -7,6 +7,7 @@ import '../ir/ir_controller.dart';
 import '../protocol/lamp_models.dart';
 import 'control_page.dart';
 import 'ir_section.dart';
+import 'page_padding.dart';
 
 class ScanPage extends StatefulWidget {
   const ScanPage({
@@ -78,7 +79,7 @@ class _ScanPageState extends State<ScanPage> {
         ],
       ),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+        padding: pagePadding(context, const EdgeInsets.fromLTRB(16, 8, 16, 20)),
         children: [
           Text(
             connectedCount == 0 ? 'Choose a garland' : 'Your garlands',

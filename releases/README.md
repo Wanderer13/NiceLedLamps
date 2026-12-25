@@ -1,9 +1,10 @@
 # Releases
 
-Install packages for Nice LED Lamps.
+Local APKs of Nice LED Lamps. The Google Play version is built separately and is not kept here; see [docs/build.md](../docs/build.md).
 
 | Version | File |
 | --- | --- |
+| 1.7.0 | [nice-led-lamps-local-1.7.0.apk](nice-led-lamps-local-1.7.0.apk) |
 | 1.6.0 | [nice-led-lamps-1.6.0.apk](nice-led-lamps-1.6.0.apk) |
 | 1.5.0 | [nice-led-lamps-1.5.0.apk](nice-led-lamps-1.5.0.apk) |
 | 1.4.0 | [nice-led-lamps-1.4.0.apk](nice-led-lamps-1.4.0.apk) |
@@ -16,8 +17,10 @@ Install packages for Nice LED Lamps.
 Copy the APK to the phone and open it, or install it over USB:
 
 ```powershell
-adb install -r releases/nice-led-lamps-1.6.0.apk
+adb install -r releases/nice-led-lamps-local-1.7.0.apk
 ```
+
+Version 1.7.0 splits the app into this local APK and a Google Play version. The local APK keeps the full Wi-Fi device list and is called Nice LED Lamps Local. It installs as a new app, so garlands and modes saved in 1.6.0 stay in the old one. Pages no longer slide under the navigation bar on Android 15 and newer, and two calls that could crash the app on Android 9 and older are fixed.
 
 Version 1.6.0 keeps separate settings for every mode and adds your own modes, for the whole garland or, on IOTBT garlands, for groups of LEDs and single LEDs.
 
