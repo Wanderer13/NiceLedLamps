@@ -22,9 +22,9 @@ Before you choose anything other than a free app without ads, read [Bluetooth li
 | Texts | [en-US](en-US) |
 | App icon | [graphics/icon-512.png](graphics/icon-512.png) |
 | Feature graphic | [graphics/feature-1024x500.png](graphics/feature-1024x500.png) |
-| Phone screenshots | At least 2 of your own. 4 or more at 1080x1920 can also be shown in recommendations |
+| Phone screenshots | The 4 files in `store/graphics/screenshots/`, 1080x1920. 4 or more at this size can also be shown in recommendations |
 
-Good screenshots: the Garlands tab with a connected garland, the mode list, the color wheel, and an own mode painted LED by LED. Hide notifications first.
+If you replace the screenshots, leave out the Devices tab: it shows the names of devices nearby.
 
 - Category: House & Home
 - Contact email: yours. Google shows it publicly
@@ -71,7 +71,7 @@ The Play build uses one type, `connectedDevice` (`FOREGROUND_SERVICE_CONNECTED_D
 
 > The Bluetooth link drops. A garland that was switched off and on, or carried out of range, does not get its light and mode back until the user opens the app again.
 
-**Video, about 30 seconds.** Upload it to YouTube as unlisted and show:
+**Video (52 seconds):** `store/video/foreground-service-demo.mp4`. Upload it to YouTube as unlisted, then paste the link here. It shows:
 
 1. Open the app and tap a garland to connect it.
 2. Tap a mode, so the garland visibly changes.
